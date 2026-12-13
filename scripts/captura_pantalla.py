@@ -74,8 +74,11 @@ def _hay_credenciales_ee() -> bool:
 
 def _armar_receta_demo(ventana: VentanaPrincipal, app: QApplication, modo: str) -> bool:
     form = ventana.form
-    c = form.combo_indice
-    c.setCurrentIndex(next(i for i in range(c.count()) if c.itemData(i).short_name == "NDVI"))
+    # Dos índices tildados en la lista (NDVI principal + NDWI): se ven como chips y en "Ver en el mapa".
+    for sn in list(form.indices_seleccionados()):
+        form._cambiar_seleccion(sn, False)
+    for sn in ("NDVI", "NDWI"):
+        form._cambiar_seleccion(sn, True)
     s = form.combo_sensor
     s.setCurrentIndex(next((i for i in range(s.count())
                             if s.itemData(i).collection_id == "COPERNICUS/S2_SR_HARMONIZED"), 0))

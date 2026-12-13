@@ -9,6 +9,7 @@ from app.dominio.aoi import desde_bbox
 from app.dominio.receta import Receta
 from app.dominio.receta_json import RecetaCargada
 from app.ui.ventana_principal import VentanaPrincipal
+from tests.helpers_indices import item_lista, solo, tildar
 
 BBOX = {"tipo": "bbox", "oeste": -59.0, "sur": -35.0, "este": -58.0, "norte": -34.0}
 
@@ -28,21 +29,15 @@ def ventana(qtbot, mapa_stub, monkeypatch):
 
 
 def _item(form, sn):
-    lista = form.lista_indices
-    for i in range(lista.count()):
-        if lista.item(i).data(Qt.ItemDataRole.UserRole) == sn:
-            return lista.item(i)
-    return None
+    return item_lista(form, sn)
 
 
 def _principal(form, sn):
-    form.combo_indice.setCurrentIndex(
-        next(i for i in range(form.combo_indice.count())
-             if form.combo_indice.itemData(i).short_name == sn))
+    solo(form, sn)
 
 
 def _tildar(form, sn, marcar=True):
-    _item(form, sn).setCheckState(Qt.CheckState.Checked if marcar else Qt.CheckState.Unchecked)
+    tildar(form, sn, marcar)
 
 
 def _receta(**kw):
@@ -61,7 +56,7 @@ def test_tildar_extra_arma_receta_con_dos_indices(ventana):
     assert f.indices_seleccionados() == ["NDVI", "EVI"]
     r = f.receta_actual()
     assert r.indices == ["NDVI", "EVI"] and r.indices[0] == "NDVI"
-    assert f.lbl_seleccion.text() == "NDVI, EVI"
+    assert f.chips_indices.textos() == ["NDVI", "EVI"]
 
 
 def test_extras_en_orden_de_tildado(ventana):
@@ -72,12 +67,60 @@ def test_extras_en_orden_de_tildado(ventana):
     assert f.indices_seleccionados() == ["NDVI", "NDWI", "EVI"]
 
 
-def test_principal_no_se_puede_destildar(ventana):
+def test_elegir_otro_no_reemplaza_el_primero(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    _tildar(f, "NDWI")
+    assert f.indices_seleccionados() == ["NDVI", "NDWI"]
+    assert f.receta_actual().indices == ["NDVI", "NDWI"]
+
+
+def test_destildar_principal_promueve_al_siguiente(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    _tildar(f, "NDWI")
+    _tildar(f, "EVI")
+    _tildar(f, "NDVI", marcar=False)
+    assert f.indices_seleccionados() == ["NDWI", "EVI"]
+    assert f._indice_actual().short_name == "NDWI"
+    assert f.chips_indices.chip("NDWI").property("principal") is True
+    assert f.chips_indices.chip("EVI").property("principal") is False
+
+
+def test_x_del_chip_destilda(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    _tildar(f, "NDWI")
+    f.chips_indices.chip("NDWI").click()
+    assert f.indices_seleccionados() == ["NDVI"]
+    assert _item(f, "NDWI").checkState() == Qt.CheckState.Unchecked
+    assert f.chips_indices.textos() == ["NDVI"]
+
+
+def test_chips_siguen_aunque_el_filtro_oculte_la_seleccion(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    _tildar(f, "EVI")
+    f.edit_buscar.setText("zzzzqqqq")
+    assert f.lista_indices.count() == 0
+    assert f.chips_indices.textos() == ["NDVI", "EVI"]
+    assert f.indices_seleccionados() == ["NDVI", "EVI"]
+    f.chips_indices.chip("EVI").click()                  # se puede quitar aunque la lista no lo muestre
+    assert f.indices_seleccionados() == ["NDVI"]
+
+
+def test_destildar_todo_deja_receta_invalida_y_boton_deshabilitado(ventana):
     f = ventana.form
     _principal(f, "NDVI")
     _tildar(f, "NDVI", marcar=False)
-    assert _item(f, "NDVI").checkState() == Qt.CheckState.Checked
-    assert f.indices_seleccionados() == ["NDVI"]
+    assert f.indices_seleccionados() == []
+    assert f.receta_actual() is None
+    assert f.ultimo_error() == "Elegí al menos un índice."
+    assert not ventana.btn_ejecutar.isEnabled()
+    assert "al menos un índice" in f.lbl_desc.text()
+    _tildar(f, "NDWI")                                   # al volver a elegir, se rehabilita
+    assert ventana.btn_ejecutar.isEnabled()
+    assert f.receta_actual() is not None
 
 
 def test_filtrar_buscador_no_pierde_la_seleccion(ventana):
@@ -130,17 +173,6 @@ def test_tildar_conserva_parametros_editados(ventana):
     assert f.panel_params.valores()["L"] == pytest.approx(0.7)
 
 
-def test_cambiar_principal_destilda_extras_incompatibles(ventana):
-    f = ventana.form
-    _principal(f, "ARI")
-    _tildar(f, "ARI2")
-    assert f.indices_seleccionados() == ["ARI", "ARI2"]
-    _principal(f, "DBI")                                 # DBI es disjunto de ARI y de ARI2
-    assert f.indices_seleccionados() == ["DBI"]
-    assert "ARI2" in f.lbl_desc.text()                   # avisa cuales se destildaron
-    assert catalogo.sensores_para_indices(f.indices_seleccionados())
-
-
 def test_cargar_receta_con_tres_indices_restaura_todo(ventana):
     r = _receta(indices=["NDVI", "EVI", "NDWI"], parametros={"L": 0.9, "g": 2.0})
     avisos = ventana.form.cargar_receta(RecetaCargada(r, BBOX))
@@ -151,6 +183,19 @@ def test_cargar_receta_con_tres_indices_restaura_todo(ventana):
     assert f.panel_params.valores()["g"] == pytest.approx(2.0)
     assert not any("índices" in a for a in avisos)
     assert f.receta_actual().indices == ["NDVI", "EVI", "NDWI"]
+    assert f.chips_indices.textos() == ["NDVI", "EVI", "NDWI"]
+    for sn in ("NDVI", "EVI", "NDWI"):
+        assert _item(f, sn).checkState() == Qt.CheckState.Checked
+
+
+def test_rotulo_ver_en_el_mapa(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    assert ventana.lbl_banda.text() == "Ver en el mapa:"
+    assert not ventana.lbl_banda.isHidden() and not ventana.combo_banda.isHidden()
+    assert not ventana.combo_banda.isEnabled()           # un solo índice: nada que elegir
+    _tildar(f, "NDWI")
+    assert ventana.combo_banda.isEnabled()
 
 
 def test_cargar_receta_indice_extra_inexistente_deja_form_intacto(ventana):
@@ -199,3 +244,43 @@ def test_paleta_sigue_la_banda_previsualizada(ventana):
     ventana.combo_banda.setCurrentIndex(1)
     dom = catalogo.cargar_catalogo()["NDWI"].application_domain
     assert ventana.combo_paleta.currentData() == paleta_por_dominio(dom)
+
+
+def test_destildar_principal_conserva_el_sensor(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    _tildar(f, "NDWI")
+    pos = next(i for i in range(f.combo_sensor.count())
+               if f.combo_sensor.itemData(i).collection_id == "LANDSAT/LC08/C02/T1_L2")
+    f.combo_sensor.setCurrentIndex(pos)
+    _tildar(f, "NDVI", marcar=False)
+    assert f._indice_actual().short_name == "NDWI"
+    assert f.combo_sensor.currentData().collection_id == "LANDSAT/LC08/C02/T1_L2"
+
+
+def test_cambio_de_indice_durante_ejecucion_no_habilita_el_boton(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    ventana.btn_ejecutar.setEnabled(False)
+    ventana.btn_ejecutar.setText("Descargando…")
+    ventana._ejecutando = True
+    _tildar(f, "NDVI", marcar=False)                     # selección vacía en vuelo
+    _tildar(f, "NDWI")                                   # vuelve a tildar en vuelo
+    assert not ventana.btn_ejecutar.isEnabled()
+    assert ventana.btn_ejecutar.text() == "Descargando…"
+    ventana._on_fin()
+    assert ventana.btn_ejecutar.isEnabled()
+
+
+def test_fin_con_seleccion_vacia_y_retildar_restaura_texto(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    ventana.btn_ejecutar.setEnabled(False)
+    ventana.btn_ejecutar.setText("Descargando…")
+    ventana._ejecutando = True
+    _tildar(f, "NDVI", marcar=False)
+    ventana._on_fin()                                    # termina con selección vacía
+    assert not ventana.btn_ejecutar.isEnabled()
+    _tildar(f, "NDWI")
+    assert ventana.btn_ejecutar.isEnabled()
+    assert ventana.btn_ejecutar.text() == ventana._texto_ejecutar()

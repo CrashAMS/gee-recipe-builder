@@ -308,6 +308,13 @@ QPushButton[variant="primario"]:disabled {{ background: {ACENTO_DESHABILITADO};
 QPushButton[variant="primario"][tamano="normal"] {{ font-size: 10pt; min-height: 20px;
     padding: 6px 18px; }}
 
+/* Chips de los índices elegidos (ChipsIndices): el principal lleva borde de acento */
+QPushButton[rol="chip"] {{
+    background: {SELECCION}; color: {TEXTO}; border: 1px solid {BORDE_FUERTE};
+    border-radius: 11px; padding: 2px 10px; min-height: 18px; font-size: 9pt; }}
+QPushButton[rol="chip"][principal="true"] {{ border-color: {ACENTO}; }}
+QPushButton[rol="chip"]:hover {{ border-color: {ERROR}; color: {TEXTO}; }}
+
 /* Control segmentado JS | Python */
 QPushButton[variant="segmento"] {{
     border-radius: 0; padding: 4px 14px; min-height: 18px; color: {TEXTO_SECUNDARIO};

@@ -26,7 +26,8 @@ class PanelParametros(QWidget):
         índice que lo usa y con el default de ese índice; en los siguientes va una nota sin spinbox.
         `valores()` sigue siendo un dict plano. Una sola emisión de `cambiado` por carga."""
         self._limpiar()
-        grupos = list(grupos)
+        # Solo los índices con parámetros: un título sin filas debajo (NDVI, NDWI…) es ruido.
+        grupos = [(sn, ps) for sn, ps in grupos if ps]
         con_titulo = len(grupos) > 1
         dueno: dict[str, str] = {}   # nombre de parámetro -> short_name del índice donde vive el spinbox
         for short_name, params in grupos:

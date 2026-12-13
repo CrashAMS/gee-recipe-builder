@@ -144,7 +144,8 @@ class VentanaPrincipal(QMainWindow):
         self.btn_auto.setToolTip("Volver al rango automático (percentiles 2-98)")
         # Banda a previsualizar (F7): el preview es de UNA banda; por default indices[0].
         self.combo_banda = QComboBox()
-        self.combo_banda.setToolTip("Banda (índice) que se previsualiza en el mapa")
+        self.combo_banda.setToolTip("Índice (banda) que se previsualiza en el mapa; "
+                                    "se pueden descargar varios, el mapa muestra uno por vez")
         self.combo_banda.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_banda.setMinimumContentsLength(6)
@@ -168,7 +169,8 @@ class VentanaPrincipal(QMainWindow):
         cab_mapa.addStretch()
         fila_vis = QHBoxLayout()
         fila_vis.setSpacing(8)
-        fila_vis.addWidget(_etiqueta("Banda"))
+        self.lbl_banda = _etiqueta("Ver en el mapa:")
+        fila_vis.addWidget(self.lbl_banda)
         fila_vis.addWidget(self.combo_banda)
         fila_vis.addSpacing(6)
         fila_vis.addWidget(_etiqueta("Paleta"))
@@ -231,6 +233,8 @@ class VentanaPrincipal(QMainWindow):
         self.panel_exports.hide()
         self._armar_menu()
 
+        self._ejecutando = False        # True entre el texto de progreso y `_on_fin`
+        self._sin_indices = False       # True: el botón principal está deshabilitado por falta de índices
         self._override_vis = False      # True: el preview usa min/max de los spinbox (sin stretch)
         self._dominio_paleta: str | None = None
         self._ultimo_resultado = None
@@ -391,6 +395,20 @@ class VentanaPrincipal(QMainWindow):
         self._ultimo_resultado = None
         self._repoblar_combo_banda()
         self._sincronizar_paleta_dominio()
+        self._sincronizar_habilitacion_ejecutar()
+
+    def _sincronizar_habilitacion_ejecutar(self) -> None:
+        """Sin ningún índice elegido el botón principal queda deshabilitado (el motivo va en el
+        tooltip y en el visor). Con una ejecución en vuelo (texto de progreso) no se toca."""
+        sin_indices = not self.form.indices_seleccionados()
+        if sin_indices:
+            self.btn_ejecutar.setEnabled(False)
+            self.btn_ejecutar.setToolTip("Elegí al menos un índice")
+        elif self._sin_indices and not self._ejecutando:
+            self.btn_ejecutar.setEnabled(True)
+            self.btn_ejecutar.setToolTip("")
+            self._sincronizar_texto_ejecutar()
+        self._sin_indices = sin_indices
 
     def _repoblar_combo_banda(self) -> None:
         """`combo_banda` = índices de la selección; conserva la banda elegida si sigue, si no
@@ -406,6 +424,10 @@ class VentanaPrincipal(QMainWindow):
                 self.combo_banda.setCurrentIndex(indices.index(actual))
         finally:
             self.combo_banda.blockSignals(False)
+        # Con un solo índice no hay nada que elegir: queda el rótulo + el nombre, sin desplegable activo.
+        self.lbl_banda.setVisible(bool(indices))
+        self.combo_banda.setVisible(bool(indices))
+        self.combo_banda.setEnabled(len(indices) > 1)
 
     def _banda_preview(self) -> str | None:
         return self.combo_banda.currentData()
@@ -508,6 +530,7 @@ class VentanaPrincipal(QMainWindow):
         self._receta_en_curso = receta   # DEC-2 F0: si excede el límite, F4 reusa esta receta
         self.btn_ejecutar.setEnabled(False)
         self.btn_ejecutar.setText("Descargando…")
+        self._ejecutando = True
         self.statusBar().showMessage("Descargando el GeoTIFF desde Earth Engine…")
         worker = WorkerDescarga(receta, Path(destino))
         worker.senales.terminado.connect(self._on_ok)
@@ -534,7 +557,8 @@ class VentanaPrincipal(QMainWindow):
         QMessageBox.critical(self, _titulo_error("Error", tipo), mensaje)
 
     def _on_fin(self) -> None:
-        self.btn_ejecutar.setEnabled(True)
+        self._ejecutando = False
+        self.btn_ejecutar.setEnabled(bool(self.form.indices_seleccionados()))
         self._sincronizar_texto_ejecutar()
 
     # ---- serie temporal (F8) ----
@@ -607,6 +631,7 @@ class VentanaPrincipal(QMainWindow):
             self._tabla_en_curso = (receta, nombre, carpeta.strip())
         self.btn_ejecutar.setEnabled(False)
         self.btn_ejecutar.setText("Calculando tabla…")
+        self._ejecutando = True
         self.statusBar().showMessage("Calculando la tabla por polígono en Earth Engine…")
         worker.senales.terminado.connect(self._on_tabla_ok)
         worker.senales.error.connect(self._on_tabla_error)
@@ -637,6 +662,7 @@ class VentanaPrincipal(QMainWindow):
         de export a Drive/Cloud Storage con esa imagen (DEC-2 de F0)."""
         self.btn_ejecutar.setEnabled(False)
         self.btn_ejecutar.setText("Preparando export…")
+        self._ejecutando = True
         self.statusBar().showMessage("Preparando la imagen para exportar…")
         self._receta_export_en_curso = receta
         worker = WorkerConstruirImagenExport(receta)
