@@ -118,6 +118,10 @@ class PanelFormulario(QWidget):
         # Multi-selección (F7): el principal (combo) va tildado y fijo; los extras se tildan acá.
         self.lista_indices = QListWidget()
         self.lista_indices.setFixedHeight(110)
+        # Nombres largos del catálogo: se eliden con "…" (el completo está en el tooltip del combo
+        # y en la descripción) en vez de sumar una barra horizontal a una lista de 110 px.
+        self.lista_indices.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lista_indices.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.lista_indices.setToolTip("Tildá índices extra: se descargan juntos en un GeoTIFF multibanda")
         self.lbl_seleccion = QLabel()
         self.lbl_seleccion.setWordWrap(True)

@@ -87,6 +87,7 @@ class DialogoSerie(QDialog):
         self.chart.setTitle("Media sobre la zona por período")
         self.eje_x = QBarCategoryAxis()       # categorías = periodo_inicio (robusto en offscreen)
         self.eje_x.setTitleText("Inicio del período")
+        self.eje_x.setLabelsAngle(-90)        # fechas completas: horizontales (o a 45°) se truncan a "2023-…"
         self.eje_y = QValueAxis()
         self.eje_y.setTitleText("Media")
         self.chart.addAxis(self.eje_x, Qt.AlignmentFlag.AlignBottom)

@@ -20,7 +20,9 @@ remote sensing.
 
 ---
 
-![screenshot](docs/screenshot.png)
+![NDVI preview over farmland east of Pergamino (Sentinel-2, Dec 2023 – Jan 2024)](docs/screenshot.png)
+
+![Monthly NDVI time series for the same area (Jul 2023 – Jun 2024)](docs/screenshot-serie.png)
 
 ## What it does
 
