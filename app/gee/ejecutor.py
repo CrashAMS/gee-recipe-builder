@@ -7,7 +7,7 @@ import eemont  # noqa: F401  (monkeypatcha ee.ImageCollection / ee.Image)
 from app.dominio import estimador  # F1 [HALLAZGO-1.4] — ver nota abajo
 from app.dominio import tabla_poligonos as _tabla
 from .descarga import descargar_imagen
-from .errores import DescargaExcedeLimite, ErrorEjecucionGEE
+from .errores import ColeccionVacia, DescargaExcedeLimite, ErrorEjecucionGEE
 
 _REDUCTORES = {
     "median": lambda c: c.median(),
@@ -47,16 +47,60 @@ def _coleccion_base(sol: SolicitudEjecucion) -> "ee.ImageCollection":
     )
 
 
-def construir_coleccion(sol: SolicitudEjecucion) -> "ee.ImageCollection":
-    """Todo lo previo a la reducción (F8): bounds + fechas → filtro de nubes → mask →
-    scale → índices (por imagen). Lo comparten `construir_imagen` y la serie temporal."""
-    col = _coleccion_base(sol)
-    if sol.max_nubes_pct is not None and sol.propiedad_nubes:
+def _filtra_nubes(sol: SolicitudEjecucion) -> bool:
+    return sol.max_nubes_pct is not None and bool(sol.propiedad_nubes)
+
+
+def _coleccion_filtrada(sol: SolicitudEjecucion) -> tuple["ee.ImageCollection", "ee.ImageCollection"]:
+    """(base, filtrada): bounds + fechas, y encima el filtro de % de nubes si aplica
+    (si no aplica, filtrada es la misma base)."""
+    base = _coleccion_base(sol)
+    col = base
+    if _filtra_nubes(sol):
         col = col.filter(ee.Filter.lt(sol.propiedad_nubes, sol.max_nubes_pct))
+    return base, col
+
+
+def _procesar_coleccion(sol: SolicitudEjecucion, col: "ee.ImageCollection") -> "ee.ImageCollection":
+    """mask → scale → índices (por imagen) sobre la colección ya filtrada."""
     if sol.mascara_nubes:
         col = col.maskClouds()
     col = col.scaleAndOffset()
     return col.spectralIndices(list(sol.indices), **sol.params_indice)
+
+
+def construir_coleccion(sol: SolicitudEjecucion) -> "ee.ImageCollection":
+    """Todo lo previo a la reducción (F8): bounds + fechas → filtro de nubes → mask →
+    scale → índices (por imagen). Lo comparten `construir_imagen` y la serie temporal
+    (la serie no aborta con 0 imágenes: lo resuelve por período)."""
+    _, col = _coleccion_filtrada(sol)
+    return _procesar_coleccion(sol, col)
+
+
+def _verificar_no_vacia(sol: SolicitudEjecucion, base, filtrada) -> None:
+    """Un solo `getInfo`: total en bounds+fechas y, si hay filtro de nubes, cuántas lo
+    pasan. Con 0 levanta `ColeccionVacia` con la causa y qué probar."""
+    partes = {"total": base.size()}
+    if _filtra_nubes(sol):
+        partes["filtradas"] = filtrada.size()
+    res = ee.Dictionary(partes).getInfo()
+    total = int(res.get("total") or 0)
+    rango = (f"{sol.collection_id} entre {sol.fecha_inicio} y {sol.fecha_fin} sobre la "
+             "zona elegida (la fecha final no se incluye en la búsqueda)")
+    if total == 0:
+        raise ColeccionVacia(
+            f"No hay imágenes de {rango}.\n\n"
+            "Probá una de estas:\n"
+            "· Ampliar el rango de fechas.\n"
+            "· Elegir otro sensor (varios tienen imágenes solo a partir de cierto año).\n"
+            "· Mover o agrandar la zona.")
+    if "filtradas" in res and int(res["filtradas"] or 0) == 0:
+        raise ColeccionVacia(
+            f"Hay {total} {'imagen' if total == 1 else 'imágenes'} de {rango}, pero "
+            f"ninguna con menos de {sol.max_nubes_pct} % de nubes.\n\n"
+            "Probá una de estas:\n"
+            "· Subir el máximo de nubes permitido o desactivar ese filtro.\n"
+            "· Ampliar el rango de fechas.")
 
 
 def _validar_reduccion(sol: SolicitudEjecucion) -> None:
@@ -67,7 +111,9 @@ def _validar_reduccion(sol: SolicitudEjecucion) -> None:
 def construir_imagen(sol: SolicitudEjecucion) -> ee.Image:
     """Pipeline [decisión #9]: mask → scale → index (por imagen) → reduce → select → clip."""
     _validar_reduccion(sol)
-    col = construir_coleccion(sol)
+    base, filtrada = _coleccion_filtrada(sol)
+    _verificar_no_vacia(sol, base, filtrada)      # aborto temprano: mensaje claro, no BandaAusente
+    col = _procesar_coleccion(sol, filtrada)
     imagen = _REDUCTORES[sol.reduccion](col).select(list(sol.indices))
     return imagen.clip(sol.aoi)
 

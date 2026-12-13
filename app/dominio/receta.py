@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from app.dominio.errores import RangoFechasInvalido
+
 
 class Composicion(str, Enum):
     MEDIANA = "median"
@@ -72,6 +74,14 @@ class Receta:
             raise ValueError(f"indices tiene duplicados: {', '.join(repetidos)}.")
         if not isinstance(ind, list):
             object.__setattr__(self, "indices", list(ind))
+        # Fechas ISO 'YYYY-MM-DD' de ancho fijo: la comparación de strings coincide con la
+        # cronológica. La UI ya impide el estado; esto cubre recetas armadas por código o
+        # cargadas desde JSON. filterDate excluye la fecha final: Hasta == Desde da 0 escenas.
+        if self.fecha_fin <= self.fecha_inicio:
+            raise RangoFechasInvalido(
+                f"El rango de fechas no es válido: 'Hasta' ({self.fecha_fin}) tiene que ser "
+                f"al menos un día posterior a 'Desde' ({self.fecha_inicio}); la fecha "
+                "final no se incluye en la búsqueda de imágenes.")
         m = self.max_nubes_pct
         if m is not None and (isinstance(m, bool) or not isinstance(m, int) or not 0 <= m <= 100):
             raise ValueError(

@@ -37,6 +37,11 @@ class IndiceIncompatible(DominioError):
     """El índice no tiene ningún sensor compatible en el catálogo."""
 
 
+class RangoFechasInvalido(DominioError):
+    """`fecha_fin` no es posterior a `fecha_inicio` en una Receta (la fecha final se
+    excluye, como en filterDate: un rango de un solo día no trae imágenes)."""
+
+
 class DemasiadosPeriodos(DominioError):
     """La serie temporal pide más períodos que el tope (60): se levanta antes de tocar GEE."""
 

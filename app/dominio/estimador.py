@@ -62,3 +62,54 @@ def texto_estimacion(est: EstimacionDescarga, descarga_directa: bool) -> str:
     if est.excede and descarga_directa:
         txt += " — excede la descarga directa, usá Drive"
     return txt
+
+
+NIVEL_SIN_AREA = "sin_area"
+NIVEL_OK = "ok"
+NIVEL_AVISO = "aviso"      # excede la descarga directa por UNA de las dos causas
+NIVEL_ALERTA = "alerta"    # excede por las dos
+
+_MB = LIMITE_BYTES // (1024 * 1024)
+_RAZON_POR_MOTIVO = {
+    "excede_bytes": f"supera {_MB} MB",
+    "excede_lado": f"supera {LIMITE_LADO_PX} px por lado",
+    "excede_bytes_y_lado": f"supera {_MB} MB y {LIMITE_LADO_PX} px por lado",
+}
+
+
+@dataclass(frozen=True)
+class AvisoTamano:
+    """Texto listo para mostrar + nivel semántico. El nivel NO es un color: la capa
+    UI decide cómo se pinta (dominio puro, sin Qt)."""
+    nivel: str
+    texto: str
+
+
+def aviso_de_tamano(bbox_lonlat: tuple[float, float, float, float] | None,
+                    escala_m: float, n_bandas: int = 1, *,
+                    descarga_directa: bool = True,
+                    dtype: str = "float32") -> AvisoTamano:
+    """Aviso vivo de tamaño para el formulario.
+
+    - bbox None o degenerado (punto/línea) -> '—  ·  sin área', sin estimar.
+    - `n_bandas` = cantidad de índices de la receta (una banda por índice).
+    - Con `descarga_directa=False` (salida a Drive) el exceso no es un problema:
+      se informa la medida con nivel ok y sin recomendación."""
+    if bbox_lonlat is None:
+        return AvisoTamano(NIVEL_SIN_AREA, "—  ·  sin área")
+    minx, miny, maxx, maxy = bbox_lonlat
+    if minx == maxx or miny == maxy:
+        return AvisoTamano(NIVEL_SIN_AREA, "—  ·  sin área (la zona es un punto o una línea)")
+    est = estimar_tamano_descarga(bbox_lonlat, escala_m, n_bandas, dtype)
+    mb = est.bytes_estimados / (1024 * 1024)
+    bandas = "1 banda" if n_bandas == 1 else f"{n_bandas} bandas"
+    medida = f"≈ {est.ancho_px} × {est.alto_px} px  ·  {bandas}  ·  ~{mb:.1f} MB"
+    if not descarga_directa:
+        return AvisoTamano(NIVEL_OK, medida)
+    if not est.excede:
+        return AvisoTamano(NIVEL_OK, f"{medida} — entra por descarga directa")
+    nivel = NIVEL_ALERTA if est.motivo == "excede_bytes_y_lado" else NIVEL_AVISO
+    return AvisoTamano(
+        nivel,
+        f"{medida} — excede la descarga directa ({_RAZON_POR_MOTIVO[est.motivo]}). "
+        "Conviene exportar a Drive.")
