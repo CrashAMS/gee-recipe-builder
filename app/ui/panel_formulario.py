@@ -43,7 +43,7 @@ class PanelFormulario(QWidget):
         super().__init__(parent)
         raiz = QVBoxLayout(self)
         self._error_aoi: str | None = None
-        self._error_fechas: str | None = None
+        self._error_receta: str | None = None   # motivo no-zona (fechas, tabla sin polígonos)
         self._escala_manual = False          # True solo si el usuario editó la escala
         self._aplicando_limites = False
         self._extras: list[str] = []         # índices tildados además del principal, en orden de tildado
@@ -512,9 +512,9 @@ class PanelFormulario(QWidget):
 
     def receta_actual(self) -> Receta | None:
         """Arma la Receta desde el estado del form, o None si falta algo obligatorio
-        o si el AOI no se pudo resolver (ver `ultimo_error_aoi`)."""
+        o si no se pudo armar (motivo en `ultimo_error`)."""
         self._error_aoi = None
-        self._error_fechas = None
+        self._error_receta = None
         ind = self._indice_actual()
         sen = self._sensor_actual()
         descriptor = self.selector_aoi.descriptor()
@@ -527,12 +527,13 @@ class PanelFormulario(QWidget):
             return None
         tabla = self.producto_actual() is Producto.TABLA_POLIGONOS
         if tabla and self._features_aoi is None:
-            self._error_aoi = _TIP_TABLA_NO
+            self._error_receta = ("La tabla por polígono requiere un shapefile o GeoJSON con "
+                                  "polígonos; no está disponible con rectángulo ni dibujo.")
             return None
         try:
             return self._armar_receta(sen, geometria, tabla)
         except RangoFechasInvalido as e:     # defensa: el constraint de los calendarios lo evita
-            self._error_fechas = str(e)
+            self._error_receta = str(e)
             return None
 
     def _armar_receta(self, sen, geometria: dict, tabla: bool) -> Receta:
@@ -659,12 +660,8 @@ class PanelFormulario(QWidget):
         return avisos
 
     def ultimo_error(self) -> str | None:
-        """Motivo legible por el que la última `receta_actual` devolvió None (zona o
-        fechas), o None si solo faltaba completar algo."""
+        """Motivo legible por el que la última `receta_actual` devolvió None (zona, fechas
+        o tabla sin polígonos), o None si solo faltaba completar algo."""
         if self._error_aoi:
             return f"Zona inválida: {self._error_aoi}"
-        return self._error_fechas
-
-    def ultimo_error_aoi(self) -> str | None:
-        """Mensaje de `FuenteAOIError` de la última llamada a `receta_actual`, si la hubo."""
-        return self._error_aoi
+        return self._error_receta

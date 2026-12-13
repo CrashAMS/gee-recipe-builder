@@ -212,7 +212,8 @@ class VentanaPrincipal(QMainWindow):
         receta = self.form.receta_actual()
         if receta is None:
             QMessageBox.warning(self, "Receta incompleta",
-                                "Completá índice, sensor y zona antes de guardar.")
+                                self.form.ultimo_error()
+                                or "Completá índice, sensor y zona antes de guardar.")
             return
         ruta, _ = QFileDialog.getSaveFileName(self, "Guardar receta", "", "Receta (*.json)")
         if not ruta:
@@ -555,7 +556,8 @@ class VentanaPrincipal(QMainWindow):
         if receta is None:
             if interactivo:
                 QMessageBox.warning(self, "Receta incompleta",
-                                    "Completá índice, sensor y zona antes de refrescar el preview.")
+                                    self.form.ultimo_error()
+                                    or "Completá índice, sensor y zona antes de refrescar el preview.")
             return
         if not config.hay_project_configurado():
             if not interactivo:

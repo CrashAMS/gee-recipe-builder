@@ -86,10 +86,8 @@ def aviso_de_tamano(bbox_lonlat: tuple[float, float, float, float] | None,
     - `n_bandas` = cantidad de índices de la receta (una banda por índice).
     - Con `descarga_directa=False` (salida a Drive) el exceso no es un problema:
       se informa la medida con nivel ok y sin recomendación."""
-    if bbox_lonlat is None:
-        return AvisoTamano(NIVEL_SIN_AREA, "—  ·  sin área")
-    minx, miny, maxx, maxy = bbox_lonlat
-    if minx == maxx or miny == maxy:
+    minx, miny, maxx, maxy = bbox_lonlat if bbox_lonlat is not None else (0, 0, 0, 0)
+    if bbox_lonlat is None or minx == maxx or miny == maxy:
         return AvisoTamano(NIVEL_SIN_AREA, "—  ·  sin área (la zona es un punto o una línea)")
     est = estimar_tamano_descarga(bbox_lonlat, escala_m, n_bandas, dtype)
     mb = est.bytes_estimados / (1024 * 1024)

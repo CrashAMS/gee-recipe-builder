@@ -168,3 +168,15 @@ def test_stack_de_zona_mide_solo_la_pagina_visible(ventana):
     alto_bbox = sel.stack.sizeHint().height()
     sel.tipo.setCurrentIndex(0)                 # archivo: 1 fila
     assert sel.stack.sizeHint().height() < alto_bbox
+
+
+def test_tabla_sin_poligonos_explica_motivo_sin_prefijo_de_zona(ventana):
+    from app.dominio.receta import Producto
+    f = ventana.form
+    _bbox(ventana)
+    f._features_aoi = None
+    idx = f.combo_producto.findData(Producto.TABLA_POLIGONOS)
+    f.combo_producto.model().item(idx).setEnabled(True)
+    f.combo_producto.setCurrentIndex(idx)
+    assert f.receta_actual() is None
+    assert f.ultimo_error().startswith("La tabla por polígono requiere")
