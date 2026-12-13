@@ -31,11 +31,11 @@ def _elegir_sensor(form, prefijo):
 
 
 def _indice_con(form, prefijo):
-    for i in range(form.combo_indice.count()):
-        from app.dominio import catalogo
-        sens = catalogo.sensores_para(form.combo_indice.itemData(i))
-        if any(s.collection_id.startswith(prefijo) for s in sens):
-            form.combo_indice.setCurrentIndex(i)
+    from app.dominio import catalogo
+    from tests.helpers_indices import solo
+    for sn, ind in catalogo.cargar_catalogo().items():
+        if any(s.collection_id.startswith(prefijo) for s in catalogo.sensores_para(ind)):
+            solo(form, sn)
             return
     raise AssertionError(prefijo)
 

@@ -15,6 +15,7 @@ from app.dominio.estimador import aviso_de_tamano
 from app.dominio.errores import FuenteAOIError, RangoFechasInvalido
 from app.dominio.receta import PERIODOS, Producto, Receta, Salida
 from app.ui import tema
+from app.ui.chips_indices import ChipsIndices
 from app.ui.widget_parametros import PanelParametros
 from app.ui.widget_aoi import SelectorAOI
 
@@ -88,7 +89,7 @@ class PanelFormulario(QWidget):
         self._error_receta: str | None = None   # motivo no-zona (fechas, tabla sin polígonos)
         self._escala_manual = False          # True solo si el usuario editó la escala
         self._aplicando_limites = False
-        self._extras: list[str] = []         # índices tildados además del principal, en orden de tildado
+        self._sel: list[str] = []            # índices elegidos en orden de tildado; [0] = principal
         self._filtrados: list = []           # resultado vigente de catalogo.buscar (contenido de la lista)
         self._cache_sensores: dict[str, frozenset[str]] = {}
         self._features_aoi: dict | None = None   # FeatureCollection del AOI-archivo (solo se relee al cambiar el AOI)
@@ -100,14 +101,7 @@ class PanelFormulario(QWidget):
         # --- Índice (primera decisión, index-first) ---
         caja_indice, cuerpo = _tarjeta(1, "Índice espectral")
         f_idx = _form_layout(cuerpo)
-        self.combo_indice = QComboBox()
-        # Sin esto, QComboBox mide TODOS los ítems para dimensionarse (algunos nombres
-        # del catálogo ASI superan los 90 caracteres) y fuerza scroll horizontal en
-        # el panel entero. Se acota el ancho; el texto elegido se elide con "…" y el
-        # nombre completo queda visible en lbl_desc debajo del combo.
-        self.combo_indice.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.combo_indice.setMinimumContentsLength(28)
-        # Buscador: texto libre + dominio. Filtran el contenido de combo_indice (selección única).
+        # Buscador: texto libre + dominio. Filtran lo que muestra la lista (la selección no se toca).
         self.edit_buscar = QLineEdit()
         self.edit_buscar.setPlaceholderText("Buscar por sigla, nombre o dominio…")
         self.edit_buscar.setClearButtonEnabled(True)
@@ -115,27 +109,30 @@ class PanelFormulario(QWidget):
         self.combo_dominio.addItem("Todos los dominios", None)
         for dom in catalogo.listar_dominios():
             self.combo_dominio.addItem(catalogo.etiqueta_dominio(dom), dom)
-        # Multi-selección (F7): el principal (combo) va tildado y fijo; los extras se tildan acá.
+        # Única forma de elegir índices: tildar en la lista. El primero tildado es el principal.
         self.lista_indices = QListWidget()
         self.lista_indices.setFixedHeight(110)
-        # Nombres largos del catálogo: se eliden con "…" (el completo está en el tooltip del combo
-        # y en la descripción) en vez de sumar una barra horizontal a una lista de 110 px.
+        # Nombres largos del catálogo: se eliden con "…" (el completo está en la descripción)
+        # en vez de sumar una barra horizontal a una lista de 110 px.
         self.lista_indices.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.lista_indices.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.lista_indices.setToolTip("Tildá índices extra: se descargan juntos en un GeoTIFF multibanda")
-        self.lbl_seleccion = QLabel()
-        self.lbl_seleccion.setWordWrap(True)
-        self.lbl_seleccion.setProperty("rol", "subtitulo")
-        self._poblar_combo_indices(catalogo.buscar())
+        self.lista_indices.setToolTip(
+            "Tildá los índices: se descargan juntos en un GeoTIFF multibanda. "
+            "El primero que tildes es el principal")
+        # Lo elegido, como chips con ✕ (se ven aunque el filtro los oculte de la lista).
+        self.chips_indices = ChipsIndices()
+        self.chips_indices.quitar.connect(lambda sn: self._cambiar_seleccion(sn, False))
+        primero = catalogo.buscar()
+        self._sel = [primero[0].short_name] if primero else []   # arranca con un índice elegido
+        self._aplicar_filtro(primero)
         self.lbl_desc = QLabel()
         self.lbl_desc.setWordWrap(True)
         self.lbl_desc.setProperty("rol", "ayuda")
         self.panel_params = PanelParametros()
         f_idx.addRow("Buscar", self.edit_buscar)
         f_idx.addRow("Dominio", self.combo_dominio)
-        f_idx.addRow("Índice", self.combo_indice)
-        f_idx.addRow("Sumar", self.lista_indices)
-        f_idx.addRow("Elegidos", self.lbl_seleccion)
+        f_idx.addRow("Elegidos", self.chips_indices)
+        f_idx.addRow("Índices", self.lista_indices)
         f_idx.addRow(self.lbl_desc)
         f_idx.addRow("Parámetros", self.panel_params)
         self._f_idx = f_idx
@@ -234,7 +231,6 @@ class PanelFormulario(QWidget):
             combo.setMinimumContentsLength(16)
 
         # --- Wiring ---
-        self.combo_indice.currentIndexChanged.connect(self._on_indice)
         self.edit_buscar.textChanged.connect(self._on_filtro_indices)
         self.combo_dominio.currentIndexChanged.connect(self._on_filtro_indices)
         self.combo_sensor.currentIndexChanged.connect(self._on_sensor)
@@ -257,15 +253,15 @@ class PanelFormulario(QWidget):
         self._on_aoi_cambiado()
         self._on_producto()
 
-        self._on_indice()  # inicializa sensor + params del primer índice
+        self._on_principal()  # inicializa sensor + params del índice inicial
 
     def _indice_actual(self):
-        return self.combo_indice.currentData()
+        """`Indice` principal (el primero elegido) o None si no hay selección."""
+        return catalogo.cargar_catalogo().get(self._sel[0]) if self._sel else None
 
     def indices_seleccionados(self) -> list[str]:
-        """[principal] + extras tildados, en orden. Vacío si el combo no tiene índice."""
-        ind = self._indice_actual()
-        return [] if ind is None else [ind.short_name, *self._extras]
+        """Índices elegidos en orden de tildado; [0] = principal. Vacío si no hay ninguno."""
+        return list(self._sel)
 
     def _ids_sensores(self, short_name: str) -> frozenset[str]:
         if short_name not in self._cache_sensores:
@@ -289,8 +285,8 @@ class PanelFormulario(QWidget):
         self._estados_lista()
 
     def _estados_lista(self) -> None:
-        """Actualiza tildes y habilitación en el lugar (seguro dentro de `itemChanged`)."""
-        sel = self.indices_seleccionados()
+        """Actualiza tildes, habilitación y chips en el lugar (seguro dentro de `itemChanged`)."""
+        sel = self._sel
         self.lista_indices.blockSignals(True)
         try:
             for i in range(self.lista_indices.count()):
@@ -301,29 +297,36 @@ class PanelFormulario(QWidget):
                 flags = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable
                 if marcado or not sel or self._hay_sensor_comun([*sel, sn]):
                     it.setFlags(flags | Qt.ItemFlag.ItemIsEnabled)
-                    it.setToolTip("Índice principal (se cambia en el combo)"
+                    it.setToolTip("Principal: define sensor y parámetros"
                                   if sel and sn == sel[0] else "")
                 else:
                     it.setFlags(flags)
                     it.setToolTip("sin sensor en común con la selección")
         finally:
             self.lista_indices.blockSignals(False)
-        self.lbl_seleccion.setText(", ".join(sel))
+        self.chips_indices.set_indices(list(sel))
 
     def _on_item_lista(self, item: QListWidgetItem) -> None:
-        sn = item.data(Qt.ItemDataRole.UserRole)
-        sel = self.indices_seleccionados()
-        if not sel:
+        self._cambiar_seleccion(item.data(Qt.ItemDataRole.UserRole),
+                                item.checkState() == Qt.CheckState.Checked)
+
+    def _cambiar_seleccion(self, sn: str, marcar: bool) -> None:
+        """Tilda/destilda `sn` (lista o ✕ de un chip). Si cambia el principal se repuebla
+        sensor y parámetros; si no, se conservan."""
+        antes = self._sel[0] if self._sel else None
+        if marcar:
+            if sn in self._sel or (self._sel and not self._hay_sensor_comun([*self._sel, sn])):
+                self._estados_lista()
+                return
+            self._sel.append(sn)
+        elif sn in self._sel:
+            self._sel.remove(sn)
+        else:
             return
-        if sn == sel[0]:                       # el principal no se destilda
-            self._estados_lista()
-            return
-        if item.checkState() == Qt.CheckState.Checked:
-            if sn not in self._extras and self._hay_sensor_comun([*sel, sn]):
-                self._extras.append(sn)
-        elif sn in self._extras:
-            self._extras.remove(sn)
-        self._reaplicar_seleccion()
+        if (self._sel[0] if self._sel else None) != antes:
+            self._on_principal(conservar_params=True)
+        else:
+            self._reaplicar_seleccion()
 
     def _reaplicar_seleccion(self) -> None:
         """Cambió la selección (no el principal): tildes, sensores y params; un solo `cambiado`."""
@@ -364,40 +367,14 @@ class PanelFormulario(QWidget):
         finally:
             self.combo_sensor.blockSignals(False)
 
-    def _poblar_combo_indices(self, indices) -> bool:
-        """Repuebla `combo_indice` con `indices` conservando la selección si sigue presente.
-        Sin señales (ni `_on_indice` ni `cambiado`). Devuelve True si cambió el índice
-        seleccionado (o quedó vacío), para que el caller decida si repoblar sensor/params."""
-        antes = self._indice_actual()
-        self.combo_indice.blockSignals(True)
-        try:
-            self.combo_indice.clear()
-            for ind in indices:
-                self.combo_indice.addItem(f"{ind.short_name} — {ind.long_name}", ind)
-            if antes is not None:
-                pos = self.combo_indice.findText(f"{antes.short_name} — {antes.long_name}")
-                self.combo_indice.setCurrentIndex(max(pos, 0) if indices else -1)
-        finally:
-            self.combo_indice.blockSignals(False)
+    def _aplicar_filtro(self, indices) -> None:
+        """Muestra `indices` en la lista. No toca la selección ni emite señales."""
         self._filtrados = list(indices)
         self._poblar_lista()
-        despues = self._indice_actual()
-        return despues is None or antes is None or despues.short_name != antes.short_name
 
     def _on_filtro_indices(self) -> None:
-        """Texto o dominio cambiaron: repuebla el combo; un solo `_on_indice` al final."""
-        indices = catalogo.buscar(self.edit_buscar.text(), self.combo_dominio.currentData())
-        cambio = self._poblar_combo_indices(indices)
-        if self._indice_actual() is None:
-            self.lbl_desc.setText("Sin coincidencias")
-            self.panel_params.cargar(())
-            self._mostrar_fila_params()
-            self.combo_sensor.blockSignals(True)
-            self.combo_sensor.clear()
-            self.combo_sensor.blockSignals(False)
-            self.cambiado.emit()          # receta_actual() ahora es None
-        elif cambio:
-            self._on_indice()
+        """Texto o dominio cambiaron: solo cambia lo visible en la lista; lo elegido queda."""
+        self._aplicar_filtro(catalogo.buscar(self.edit_buscar.text(), self.combo_dominio.currentData()))
 
     def _limpiar_filtro_indices(self) -> None:
         """Quita texto y dominio y repuebla el catálogo completo, sin emitir nada."""
@@ -409,32 +386,32 @@ class PanelFormulario(QWidget):
         finally:
             self.edit_buscar.blockSignals(False)
             self.combo_dominio.blockSignals(False)
-        self._poblar_combo_indices(catalogo.buscar())
+        self._aplicar_filtro(catalogo.buscar())
 
     def _sensor_actual(self):
         return self.combo_sensor.currentData()
 
-    def _on_indice(self) -> None:
+    def _on_principal(self, conservar_params: bool = False) -> None:
+        """Cambió el principal (o la selección quedó vacía): descripción, params y sensores."""
         ind = self._indice_actual()
+        previos = self.panel_params.valores() if conservar_params else {}
         if ind is None:
+            self.lbl_desc.setText("Elegí al menos un índice.")
+            self._estados_lista()
+            self.panel_params.cargar(())
+            self._mostrar_fila_params()
+            self.combo_sensor.blockSignals(True)
+            self.combo_sensor.clear()
+            self.combo_sensor.blockSignals(False)
+            self.cambiado.emit()          # receta_actual() ahora es None
             return
-        # Cambió el principal: el nuevo principal ya no es "extra" y los extras sin sensor
-        # en común con él se destildan (en orden, voraz).
-        antes = list(self._extras)
-        kept: list[str] = []
-        for e in antes:
-            if e != ind.short_name and self._hay_sensor_comun([ind.short_name, *kept, e]):
-                kept.append(e)
-        self._extras = kept
-        quitados = [e for e in antes if e not in kept and e != ind.short_name]
         # `Indice` (F1) no expone `.descripcion` — mostramos long_name + fórmula ASI.
-        texto = f"{ind.long_name}\nFórmula: {ind.formula}"
-        if quitados:
-            texto += f"  ·  se destildaron por no compartir sensor: {', '.join(quitados)}"
-        self.lbl_desc.setText(texto)
+        self.lbl_desc.setText(f"{ind.long_name}\nFórmula: {ind.formula}")
         self._estados_lista()
         self._cargar_params()
-        self._repoblar_sensores(conservar=False)
+        if previos:
+            self.panel_params.set_valores(previos)
+        self._repoblar_sensores(conservar=conservar_params)
         self._on_sensor()
         self.cambiado.emit()
 
@@ -589,7 +566,10 @@ class PanelFormulario(QWidget):
         ind = self._indice_actual()
         sen = self._sensor_actual()
         descriptor = self.selector_aoi.descriptor()
-        if ind is None or sen is None or descriptor is None:
+        if ind is None:
+            self._error_receta = "Elegí al menos un índice."
+            return None
+        if sen is None or descriptor is None:
             return None
         try:
             geometria = self._geometria_aoi(descriptor)
@@ -639,26 +619,18 @@ class PanelFormulario(QWidget):
         desconocidos = [i for i in r.indices if i not in cat]
         if desconocidos:
             raise ValueError(f"Índice(s) que no existen en el catálogo: {', '.join(desconocidos)}.")
-        primero = r.indices[0]
         ids = [s.collection_id for s in catalogo.sensores_para_indices(list(r.indices))]
         if r.sensor not in ids:
             raise ValueError(
                 f"El sensor '{r.sensor}' no existe o no es compatible con {', '.join(r.indices)}.")
         self._limpiar_filtro_indices()   # un filtro activo no debe ocultar el índice a cargar
-        idx_ind = next((i for i in range(self.combo_indice.count())
-                        if self.combo_indice.itemData(i).short_name == primero), -1)
-        if idx_ind < 0:
-            raise ValueError(f"El índice '{primero}' no existe en el catálogo.")
         avisos: list[str] = []
         idx_prod = self.combo_producto.findData(r.producto)
-        self.blockSignals(True)      # _on_indice/_on_sensor/params emiten adentro
+        self.blockSignals(True)      # _on_principal/_on_sensor/params emiten adentro
         self._cargando = True        # el AOI se evalúa una vez, al final (set_descriptor limpia antes)
         try:
-            self.combo_indice.blockSignals(True)
-            self.combo_indice.setCurrentIndex(idx_ind)
-            self.combo_indice.blockSignals(False)
-            self._extras = list(r.indices[1:])        # ya validados: todos comparten sensor con r.sensor
-            self._on_indice()                         # repuebla lista, sensores y params
+            self._sel = list(r.indices)               # ya validados: todos comparten sensor con r.sensor
+            self._on_principal()                      # repuebla lista, chips, sensores y params
             self.combo_sensor.blockSignals(True)
             self.combo_sensor.setCurrentIndex(
                 next(i for i in range(self.combo_sensor.count())
@@ -724,7 +696,6 @@ class PanelFormulario(QWidget):
                     "se cargó como imagen.")
         finally:
             self._cargando = False
-            self.combo_indice.blockSignals(False)
             self.combo_sensor.blockSignals(False)
             self.blockSignals(False)
         self.cambiado.emit()

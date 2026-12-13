@@ -2,7 +2,11 @@
 import pytest
 from pathlib import Path
 
+from PySide6.QtCore import Qt
+
+from app.dominio import catalogo
 from app.ui.ventana_principal import VentanaPrincipal
+from tests.helpers_indices import item_lista, solo, tildar
 from app.ui import workers
 
 
@@ -19,7 +23,8 @@ def ventana(qtbot, mapa_stub, monkeypatch):
 
 def test_arranca_con_indice_y_sensor_poblados(ventana):
     # Al primer índice, el combo de sensor tiene al menos una opción (query index-first de F1).
-    assert ventana.form.combo_indice.count() > 0
+    assert ventana.form.lista_indices.count() > 0
+    assert len(ventana.form.indices_seleccionados()) == 1   # arranca con un índice elegido
     assert ventana.form.combo_sensor.count() > 0
 
 
@@ -94,29 +99,29 @@ def test_boton_ejecutar_usa_worker_sin_tocar_gee(ventana, qtbot, monkeypatch, tm
 
 
 # ---- F2: buscador de índices + paleta/leyenda del preview ----
-def test_buscador_filtra_combo_indice(ventana):
-    total = ventana.form.combo_indice.count()
+def test_buscador_filtra_lista_de_indices(ventana):
+    lista = ventana.form.lista_indices
+    total = lista.count()
     ventana.form.edit_buscar.setText("ndvi")
-    n = ventana.form.combo_indice.count()
+    n = lista.count()
     assert 0 < n < total
     assert ventana.form.combo_sensor.count() > 0
     ventana.form.edit_buscar.setText("")
-    assert ventana.form.combo_indice.count() == total
+    assert lista.count() == total
     idx = ventana.form.combo_dominio.findData("water")
     ventana.form.combo_dominio.setCurrentIndex(idx)
-    assert all(ventana.form.combo_indice.itemData(i).application_domain == "water"
-               for i in range(ventana.form.combo_indice.count()))
+    cat = catalogo.cargar_catalogo()
+    assert 0 < lista.count() < total
+    assert all(cat[lista.item(i).data(Qt.ItemDataRole.UserRole)].application_domain == "water"
+               for i in range(lista.count()))
 
 
-def test_buscador_sin_coincidencias_no_rompe_ni_lanza_preview(ventana, qtbot, monkeypatch):
-    lanzados = []
-    monkeypatch.setattr(ventana.pool, "start", lambda w: lanzados.append(w))
+def test_buscador_sin_coincidencias_no_pierde_la_seleccion(ventana):
     ventana.form.edit_buscar.setText("zzzzqqqq")
-    assert ventana.form.combo_indice.count() == 0
-    assert ventana.form.lbl_desc.text() == "Sin coincidencias"
-    assert ventana.form.receta_actual() is None
-    ventana._lanzar_preview(interactivo=False)
-    assert lanzados == []
+    assert ventana.form.lista_indices.count() == 0
+    # El filtro solo oculta: lo elegido sigue elegido (y visible como chip).
+    assert ventana.form.indices_seleccionados() and ventana.form.chips_indices.textos()
+    assert ventana.form.combo_sensor.count() > 0
 
 
 def _receta_bbox_lista(ventana):
@@ -171,13 +176,13 @@ def test_override_manual_y_auto(ventana, qtbot, monkeypatch):
 def test_cargar_receta_limpia_filtro_del_buscador(ventana):
     from app.dominio.receta_json import a_json, desde_json
     _receta_bbox_lista(ventana)
-    ventana.form.combo_indice.setCurrentIndex(
-        next(i for i in range(ventana.form.combo_indice.count())
-             if ventana.form.combo_indice.itemData(i).short_name == "NDVI"))
+    solo(ventana.form, "NDVI")
     texto = a_json(ventana.form.receta_actual(), ventana.form.selector_aoi.descriptor())
     ventana.form.edit_buscar.setText("agua")
-    assert "NDVI" not in {ventana.form.combo_indice.itemData(i).short_name
-                          for i in range(ventana.form.combo_indice.count())}
+    assert item_lista(ventana.form, "NDVI") is None
+    tildar(ventana.form, ventana.form.lista_indices.item(0).data(Qt.ItemDataRole.UserRole))
+    ventana.form.chips_indices.chip("NDVI").click()
+    assert "NDVI" not in ventana.form.indices_seleccionados()
     ventana.form.cargar_receta(desde_json(texto))
     assert ventana.form.edit_buscar.text() == ""
     assert ventana.form.combo_dominio.currentData() is None
@@ -206,8 +211,7 @@ def test_modis_deshabilita_controles_de_nubes(ventana):
     ind = next(i for i in catalogo.buscar()
                if any(s.collection_id.startswith("MODIS/") for s in catalogo.sensores_para(i))
                and any(s.collection_id.startswith("COPERNICUS/S2") for s in catalogo.sensores_para(i)))
-    f.combo_indice.setCurrentIndex(next(
-        i for i in range(f.combo_indice.count()) if f.combo_indice.itemData(i).short_name == ind.short_name))
+    solo(f, ind.short_name)
     _bbox_valido(ventana)
     _elegir_sensor(ventana, "COPERNICUS/S2")
     f.chk_nubes.setChecked(True)

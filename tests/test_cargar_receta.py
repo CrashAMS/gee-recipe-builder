@@ -63,20 +63,18 @@ def test_shapefile_inexistente_cae_a_dibujado_con_aviso(ventana, tmp_path):
 
 
 def test_indice_desconocido_levanta_y_form_intacto(ventana):
-    antes = ventana.form.combo_indice.currentIndex()
+    antes = ventana.form.indices_seleccionados()
     escala = ventana.form.spin_escala.value()
     with pytest.raises(ValueError):
         ventana.form.cargar_receta(RecetaCargada(_bbox_receta(indices=["NO_EXISTE"]), BBOX))
-    assert ventana.form.combo_indice.currentIndex() == antes
+    assert ventana.form.indices_seleccionados() == antes
     assert ventana.form.spin_escala.value() == escala
 
 
 def test_set_valores_ignora_claves_ajenas(ventana):
     f = ventana.form
-    for i in range(f.combo_indice.count()):
-        if f.combo_indice.itemData(i).parametros_ajustables:
-            f.combo_indice.setCurrentIndex(i)
-            break
+    from tests.helpers_indices import solo
+    solo(f, next(sn for sn, ind in catalogo.cargar_catalogo().items() if ind.parametros_ajustables))
     nombre = next(iter(f.panel_params.valores()))
     f.panel_params.set_valores({nombre: 1.25, "inexistente": 9.0})
     assert f.panel_params.valores()[nombre] == 1.25
