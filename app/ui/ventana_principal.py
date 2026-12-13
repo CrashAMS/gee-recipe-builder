@@ -38,17 +38,24 @@ from app.ui.workers import (
 _DEBOUNCE_PREVIEW_MS = 800
 # Opacidad inicial de la capa del preview (%). Duplicada a propósito en mapa.js (`opacidadPreview`).
 _OPACIDAD_PREVIEW_DEFAULT = 85
-# Títulos legibles para errores del ejecutor que un usuario puede resolver solo.
-_TITULO_ERROR = {"ColeccionVacia": "No hay imágenes para esta búsqueda"}
-
-
-def _titulo_error(base: str, tipo: str) -> str:
-    return _TITULO_ERROR.get(tipo, f"{base} ({tipo})")
 # PERF-3: con una FeatureCollection grande embebida (tabla por polígono) compilar y pintar
 # el script en cada tecla bloquea el hilo GUI: se debouncea el visor.
 _DEBOUNCE_SCRIPT_MS = 300
 _FEATURES_DEBOUNCE_SCRIPT = 50
 _SIN_ARMAR = object()  # centinela: _actualizar_script() sin argumento arma su propia receta
+# Títulos legibles para los errores que emiten los workers (el tipo es el nombre de la
+# excepción o una etiqueta: no se muestra). Sin entrada: el título base de cada camino.
+_TITULO_ERROR = {
+    "ColeccionVacia": "No hay imágenes para esta búsqueda",
+    "ComputoDemasiadoGrande": "El cálculo es demasiado grande para Earth Engine",
+    "DescargaExcedeLimite": "La imagen supera el límite de descarga directa",
+    "BandaAusente": "El índice no se pudo calcular con este sensor",
+    "auth": "No se pudo conectar con Earth Engine",
+}
+
+
+def _titulo_error(base: str, tipo: str) -> str:
+    return _TITULO_ERROR.get(tipo, base)
 
 
 class VentanaPrincipal(QMainWindow):
@@ -179,6 +186,7 @@ class VentanaPrincipal(QMainWindow):
         self._preview_pendiente = False  # B1: pedido descartado con otro en vuelo → se reencola
         self._pendiente_interactivo = False  # algún pedido encolado vino del botón
         self._preview_interactivo = False    # origen del lanzamiento en vuelo (decide modal o no)
+        self._banda_en_vuelo: str | None = None
         self._preview_resuelto = False   # ok/error llegó; si no, fue un disparo sin sesión
         self._debounce_preview = QTimer(self)
         self._debounce_preview.setSingleShot(True)
@@ -603,6 +611,7 @@ class VentanaPrincipal(QMainWindow):
         self._preview_en_curso = True
         self._preview_resuelto = False
         self._preview_interactivo = interactivo
+        self._banda_en_vuelo = self._banda_preview()   # la leyenda titula la banda calculada
         self.btn_preview.setEnabled(False)
         self.btn_preview.setText("Generando preview…")
         self.lbl_preview.setText("Generando preview… (calculando en GEE, puede tardar unos segundos)")
@@ -659,7 +668,7 @@ class VentanaPrincipal(QMainWindow):
             nota, aviso = "rango manual", False
         else:
             nota, aviso = "rango fijo: no se pudo ajustar a la zona", True
-        leyenda = {**vis_para_leyenda(resultado.vis), "titulo": self._banda_preview() or "",
+        leyenda = {**vis_para_leyenda(resultado.vis), "titulo": self._banda_en_vuelo or "",
                    "nota": nota, "nota_aviso": aviso}
         self._mapa.cargar_preview(resultado.url, leyenda)
         for sp, clave in ((self.spin_min, "min"), (self.spin_max, "max")):

@@ -147,7 +147,7 @@ def test_error_de_tabla_muestra_critical(ventana, monkeypatch):
     vistos = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *a: vistos.append(a[1:]))
     ventana._on_tabla_error("ColumnaTablaEnConflicto", "choca")
-    assert "ColumnaTablaEnConflicto" in vistos[0][0] and vistos[0][1] == "choca"
+    assert vistos[0][0] == "Error en la tabla" and vistos[0][1] == "choca"   # sin nombre de clase
 
 
 # ---- WorkerTabla.run() síncrono ----

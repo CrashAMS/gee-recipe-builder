@@ -128,12 +128,13 @@ def _receta_bbox_lista(ventana):
 def test_on_preview_ok_pasa_vis_al_stub(ventana):
     from app.mapa.preview import PreviewResultado
     res = PreviewResultado("https://t/{z}", {"min": 0.1, "max": 0.9, "palette": ["FFFFFF", "green"]}, True)
+    ventana._banda_en_vuelo = "NDVI"
     ventana._on_preview_ok(res)
     url, vis = ventana._mapa.previews_cargados[-1]
     assert url == "https://t/{z}"
     assert vis["palette"] == ["#FFFFFF", "green"] and (vis["min"], vis["max"]) == (0.1, 0.9)
     assert vis["nota"] == "colores ajustados a los percentiles 2–98 de la zona"
-    assert vis["nota_aviso"] is False and vis["titulo"] == ventana._banda_preview()
+    assert vis["nota_aviso"] is False and vis["titulo"] == "NDVI"
     assert (ventana.spin_min.value(), ventana.spin_max.value()) == (0.1, 0.9)
     ventana._on_preview_ok(PreviewResultado("u", {"min": 0, "max": 1, "palette": ["white"]}, False))
     ultima = ventana._mapa.previews_cargados[-1][1]
@@ -420,3 +421,17 @@ def test_error_del_preview_por_boton_abre_modal_con_titulo_legible(ventana, monk
 def test_paleta_rdylgn_disponible_con_nombre_legible(ventana):
     pos = ventana.combo_paleta.findData("RdYlGn")
     assert pos >= 0 and ventana.combo_paleta.itemText(pos) == "Rojo-amarillo-verde"
+
+
+def test_pedido_interactivo_encolado_se_relanza_interactivo(ventana, monkeypatch):
+    lanzados = []
+    monkeypatch.setattr(ventana, "_lanzar_preview", lambda interactivo: lanzados.append(interactivo))
+    ventana._preview_pendiente, ventana._pendiente_interactivo = True, True
+    ventana._on_preview_fin()
+    assert lanzados == [True] and not ventana._pendiente_interactivo
+
+
+def test_titulos_de_error_sin_nombres_de_clase():
+    from app.ui.ventana_principal import _titulo_error
+    assert _titulo_error("Error", "ErrorGEEDesconocido") == "Error"
+    assert "(" not in _titulo_error("Error en la tabla", "inesperado")
