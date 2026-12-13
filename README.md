@@ -20,7 +20,9 @@ remote sensing.
 
 ---
 
-![screenshot](docs/screenshot.png)
+![NDVI preview over farmland east of Pergamino (Sentinel-2, Dec 2023 – Jan 2024)](docs/screenshot.png)
+
+![Monthly NDVI time series for the same area (Jul 2023 – Jun 2024)](docs/screenshot-serie.png)
 
 ## What it does
 
@@ -32,8 +34,19 @@ remote sensing.
   catalog, including kernel indices (kNDVI, kEVI, …).
 - **Any optical sensor** supported by [eemont](https://github.com/davemlz/eemont)
   (Sentinel-2, Landsat 4–9, MODIS families).
+- **Find indices fast** — search by acronym or name, filter by application
+  domain, and combine several indices in one recipe (one multiband output).
 - **Flexible area of interest** — load a shapefile (`.shp`/`.zip`), a GeoJSON,
-  or type a bounding box.
+  draw it on the map, or type a bounding box. Projected or malformed files are
+  caught on load with a clear message.
+- **Three products** — a single composite image, a **time series** (mean over
+  the area per period, with chart and CSV export), or a **per-polygon
+  statistics table** (local CSV or Drive).
+- **Readable preview** — percentile-stretched palettes, a legend with the real
+  value range, manual range and opacity controls, satellite basemap.
+- **No surprises before running** — live size estimate (pixels/MB, suggests
+  Drive when a direct download would be too big), live scene count, and an
+  early, actionable error when the date range has no usable images.
 - **Live script viewer** — see the generated JavaScript/Python update as you
   build the recipe, with a toggle between dialects. Copy it into the Code Editor,
   or let the app run it.
@@ -50,6 +63,8 @@ remote sensing.
 | Qt UI (index-first form + live script viewer) | ✅ Functional |
 | Interactive map (draw AOI + live index preview) | ✅ Done |
 | Async export to Google Drive / Cloud Storage | ✅ Done |
+| Multi-index recipes, time series, per-polygon statistics | ✅ Done |
+| Dark theme, syntax-highlighted script viewer, map legend | ✅ Done |
 
 The core "intent → script" translation is covered by golden tests that require
 neither a GEE connection nor internet, so they run anywhere.

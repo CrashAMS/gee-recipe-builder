@@ -191,14 +191,15 @@ def fc_mini():
 def test_estimacion_usa_n_bandas_igual_a_cantidad_de_indices(ventana, monkeypatch):
     from app.ui import panel_formulario
     llamadas = []
-    real = panel_formulario.estimar_tamano_descarga
+    real = panel_formulario.aviso_de_tamano
 
     def espia(*a, **k):
         llamadas.append(k["n_bandas"])
         return real(*a, **k)
-    monkeypatch.setattr(panel_formulario, "estimar_tamano_descarga", espia)
+    monkeypatch.setattr(panel_formulario, "aviso_de_tamano", espia)
     ventana.form.actualizar_estimacion(_bbox_receta(indices=["NDVI", "EVI", "NDWI"]))
     assert llamadas == [3]
+    assert "3 bandas" in ventana.form.lbl_estimacion.text()
 
 
 def test_tabla_sin_shapefile_usa_features_embebidas(ventana, tmp_path, shp_lotes):

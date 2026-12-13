@@ -1,5 +1,7 @@
 """Tests para el mapa interactivo — F3b (piezas sin display)."""
 import json
+
+import pytest
 from urllib.request import urlopen
 
 from app.mapa.bridge import MapBridge
@@ -231,3 +233,12 @@ def test_worker_preview_default_es_el_primer_indice(monkeypatch):
 def test_worker_preview_banda_ajena_emite_error(monkeypatch):
     sel, ok, err = _correr_worker_preview(monkeypatch, ["NDVI", "EVI"], "NDWI")
     assert not ok and err and "NDWI" in err[0][1]
+
+
+@pytest.mark.parametrize("payload", ["[1, 2]", "42", '"Polygon"', '{"coordinates": []}', '{"type": ""}'])
+def test_bridge_descarta_json_sin_forma_de_geojson(payload):
+    bridge = MapBridge()
+    recibidas = []
+    bridge.aoi_recibida.connect(recibidas.append)
+    bridge.polygon_drawn(payload)
+    assert bridge.ultima_geometria is None and recibidas == []

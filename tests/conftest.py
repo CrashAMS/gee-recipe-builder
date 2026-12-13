@@ -119,12 +119,16 @@ def mapa_stub(monkeypatch):
             super().__init__(parent)
             self.geometria_actual = None
             self.previews_cargados = []
+            self.opacidades = []
 
         def cargar_preview(self, url_format: str, vis_leyenda: dict | None = None) -> None:
             self.previews_cargados.append((url_format, vis_leyenda))
 
         def limpiar_preview(self) -> None:
             self.previews_cargados.clear()
+
+        def set_opacidad(self, porcentaje: int) -> None:
+            self.opacidades.append(porcentaje)
 
     monkeypatch.setattr(ventana_principal, "WidgetMapa", WidgetMapaStub)
     return WidgetMapaStub

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QFormLayout, QComboBox, QCheckBox, QDateEdit, QLabel, QGroupBox,
+    QWidget, QVBoxLayout, QFormLayout, QComboBox, QCheckBox, QDateEdit, QLabel, QFrame,
     QSpinBox, QLineEdit, QHBoxLayout, QListWidget, QListWidgetItem,
 )
 from pathlib import Path
@@ -10,10 +10,11 @@ from pathlib import Path
 from PySide6.QtCore import Signal, QDate, Qt
 
 from app.dominio import catalogo
-from app.dominio.aoi import FuenteAOI, bbox_de
-from app.dominio.estimador import estimar_tamano_descarga, texto_estimacion
-from app.dominio.errores import FuenteAOIError
+from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
+from app.dominio.estimador import aviso_de_tamano
+from app.dominio.errores import FuenteAOIError, RangoFechasInvalido
 from app.dominio.receta import PERIODOS, Producto, Receta, Salida
+from app.ui import tema
 from app.ui.widget_parametros import PanelParametros
 from app.ui.widget_aoi import SelectorAOI
 
@@ -34,6 +35,44 @@ PRODUCTOS = [  # (etiqueta, Producto)
 _TIP_TABLA = "Media, mínimo, máximo, desvío y n de cada índice por polígono, conservando los atributos del archivo."
 _TIP_TABLA_NO = "Requiere un shapefile o GeoJSON con polígonos; no disponible con rectángulo ni dibujo"
 _ETIQUETAS_PERIODO = {"mensual": "Mensual", "16_dias": "16 días", "anual": "Anual"}
+_ANCHO_ETIQUETAS = 88   # px; entra "Composición" con la fuente del tema
+
+
+def _tarjeta(numero: int, titulo: str) -> tuple[QFrame, QWidget]:
+    """Paso-tarjeta del formulario: encabezado con número en círculo de acento + título,
+    y un cuerpo vacío sobre el que el llamador monta su layout. El color lo pone el QSS
+    de app/ui/tema.py (objectName `tarjeta`, `pasoNumero`, `pasoTitulo`)."""
+    marco = QFrame()
+    marco.setObjectName("tarjeta")
+    v = QVBoxLayout(marco)
+    v.setContentsMargins(16, 14, 16, 16)
+    v.setSpacing(12)
+    cabecera = QHBoxLayout()
+    cabecera.setSpacing(10)
+    num = QLabel(str(numero))
+    num.setObjectName("pasoNumero")
+    num.setFixedSize(22, 22)
+    num.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lbl = QLabel(titulo)
+    lbl.setObjectName("pasoTitulo")
+    cabecera.addWidget(num)
+    cabecera.addWidget(lbl)
+    cabecera.addStretch()
+    v.addLayout(cabecera)
+    cuerpo = QWidget()
+    cuerpo.setObjectName("cuerpoTarjeta")
+    v.addWidget(cuerpo)
+    return marco, cuerpo
+
+
+def _form_layout(cuerpo: QWidget) -> QFormLayout:
+    f = QFormLayout(cuerpo)
+    f.setContentsMargins(0, 0, 0, 0)
+    f.setHorizontalSpacing(14)
+    f.setVerticalSpacing(10)
+    f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    return f
 
 
 class PanelFormulario(QWidget):
@@ -42,7 +81,11 @@ class PanelFormulario(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         raiz = QVBoxLayout(self)
+        raiz.setContentsMargins(0, 0, 6, 0)
+        raiz.setSpacing(12)
+        self.setMinimumWidth(380)
         self._error_aoi: str | None = None
+        self._error_receta: str | None = None   # motivo no-zona (fechas, tabla sin polígonos)
         self._escala_manual = False          # True solo si el usuario editó la escala
         self._aplicando_limites = False
         self._extras: list[str] = []         # índices tildados además del principal, en orden de tildado
@@ -55,8 +98,8 @@ class PanelFormulario(QWidget):
         self._cargando = False                   # True durante cargar_receta (el AOI se evalúa al final)
 
         # --- Índice (primera decisión, index-first) ---
-        caja_indice = QGroupBox("1 · Índice")
-        f_idx = QFormLayout(caja_indice)
+        caja_indice, cuerpo = _tarjeta(1, "Índice espectral")
+        f_idx = _form_layout(cuerpo)
         self.combo_indice = QComboBox()
         # Sin esto, QComboBox mide TODOS los ítems para dimensionarse (algunos nombres
         # del catálogo ASI superan los 90 caracteres) y fuerza scroll horizontal en
@@ -75,12 +118,18 @@ class PanelFormulario(QWidget):
         # Multi-selección (F7): el principal (combo) va tildado y fijo; los extras se tildan acá.
         self.lista_indices = QListWidget()
         self.lista_indices.setFixedHeight(110)
+        # Nombres largos del catálogo: se eliden con "…" (el completo está en el tooltip del combo
+        # y en la descripción) en vez de sumar una barra horizontal a una lista de 110 px.
+        self.lista_indices.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lista_indices.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.lista_indices.setToolTip("Tildá índices extra: se descargan juntos en un GeoTIFF multibanda")
         self.lbl_seleccion = QLabel()
         self.lbl_seleccion.setWordWrap(True)
+        self.lbl_seleccion.setProperty("rol", "subtitulo")
         self._poblar_combo_indices(catalogo.buscar())
         self.lbl_desc = QLabel()
         self.lbl_desc.setWordWrap(True)
+        self.lbl_desc.setProperty("rol", "ayuda")
         self.panel_params = PanelParametros()
         f_idx.addRow("Buscar", self.edit_buscar)
         f_idx.addRow("Dominio", self.combo_dominio)
@@ -89,25 +138,27 @@ class PanelFormulario(QWidget):
         f_idx.addRow("Elegidos", self.lbl_seleccion)
         f_idx.addRow(self.lbl_desc)
         f_idx.addRow("Parámetros", self.panel_params)
+        self._f_idx = f_idx
         raiz.addWidget(caja_indice)
 
         # --- Sensor (filtrado por el índice) ---
-        caja_sensor = QGroupBox("2 · Sensor")
-        f_sen = QFormLayout(caja_sensor)
+        caja_sensor, cuerpo = _tarjeta(2, "Sensor")
+        f_sen = _form_layout(cuerpo)
         self.combo_sensor = QComboBox()
         f_sen.addRow("Sensor", self.combo_sensor)
         raiz.addWidget(caja_sensor)
 
         # --- Zona (AOI) ---
-        caja_aoi = QGroupBox("3 · Zona (AOI)")
-        v_aoi = QVBoxLayout(caja_aoi)
+        caja_aoi, cuerpo = _tarjeta(3, "Zona de estudio (AOI)")
+        v_aoi = QVBoxLayout(cuerpo)
+        v_aoi.setContentsMargins(0, 0, 0, 0)
         self.selector_aoi = SelectorAOI()
         v_aoi.addWidget(self.selector_aoi)
         raiz.addWidget(caja_aoi)
 
         # --- Fechas + máscara + composición + salida ---
-        caja_resto = QGroupBox("4 · Parámetros de la receta")
-        f_r = QFormLayout(caja_resto)
+        caja_resto, cuerpo = _tarjeta(4, "Fechas, composición y salida")
+        f_r = _form_layout(cuerpo)
         self.fecha_inicio = QDateEdit(QDate.currentDate().addYears(-1))
         self.fecha_fin = QDateEdit(QDate.currentDate())
         for de in (self.fecha_inicio, self.fecha_fin):
@@ -121,6 +172,7 @@ class PanelFormulario(QWidget):
         self.spin_nubes.setValue(20)
         self.spin_nubes.setSuffix(" %")
         fila_nubes = QWidget()
+        fila_nubes.setObjectName("filaTransparente")
         h_nubes = QHBoxLayout(fila_nubes)
         h_nubes.setContentsMargins(0, 0, 0, 0)
         h_nubes.addWidget(self.chk_nubes)
@@ -128,6 +180,7 @@ class PanelFormulario(QWidget):
         h_nubes.addStretch()
         self.lbl_conteo = QLabel()
         self.lbl_conteo.setWordWrap(True)
+        self.lbl_conteo.setProperty("rol", "ayuda")
         self.combo_comp = QComboBox()
         for etiqueta, valor in COMPOSICIONES:
             self.combo_comp.addItem(etiqueta, valor)
@@ -157,6 +210,7 @@ class PanelFormulario(QWidget):
         f_r.addRow("Escala", self.spin_escala)
         self.lbl_estimacion = QLabel()
         self.lbl_estimacion.setWordWrap(True)
+        self.lbl_estimacion.setProperty("rol", "ayuda")
         f_r.addRow(self.lbl_estimacion)
         f_r.addRow("Producto", self.combo_producto)
         f_r.addRow("Período", self.combo_periodo)
@@ -164,6 +218,20 @@ class PanelFormulario(QWidget):
         self._form_resto = f_r
         raiz.addWidget(caja_resto)
         raiz.addStretch()
+        # Columna de etiquetas con el mismo ancho en todas las tarjetas: si no, cada
+        # QFormLayout alinea los campos a su etiqueta más larga y quedan escalonados.
+        for form in (f_idx, f_sen, f_r):
+            for fila in range(form.rowCount()):
+                item = form.itemAt(fila, QFormLayout.ItemRole.LabelRole)
+                if item is not None and item.widget() is not None:
+                    item.widget().setMinimumWidth(_ANCHO_ETIQUETAS)
+        # Combos que se dimensionan por su ítem más largo (nombres de sensor) empujaban
+        # la columna de etiquetas: se dimensionan por un largo mínimo y crecen con la tarjeta.
+        for combo in (self.combo_dominio, self.combo_sensor, self.combo_comp, self.combo_salida,
+                      self.combo_producto, self.combo_periodo):
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(16)
 
         # --- Wiring ---
         self.combo_indice.currentIndexChanged.connect(self._on_indice)
@@ -275,6 +343,11 @@ class PanelFormulario(QWidget):
         cat = catalogo.cargar_catalogo()
         self.panel_params.cargar_grupos(
             [(sn, cat[sn].parametros_ajustables) for sn in self.indices_seleccionados()])
+        self._mostrar_fila_params()
+
+    def _mostrar_fila_params(self) -> None:
+        """La fila "Parámetros" solo se ve si algún índice elegido tiene parámetros ajustables."""
+        self._f_idx.setRowVisible(self.panel_params, bool(self.panel_params.valores()))
 
     def _repoblar_sensores(self, conservar: bool) -> None:
         """`combo_sensor` = intersección de sensores de la selección (sin señales)."""
@@ -318,6 +391,7 @@ class PanelFormulario(QWidget):
         if self._indice_actual() is None:
             self.lbl_desc.setText("Sin coincidencias")
             self.panel_params.cargar(())
+            self._mostrar_fila_params()
             self.combo_sensor.blockSignals(True)
             self.combo_sensor.clear()
             self.combo_sensor.blockSignals(False)
@@ -354,7 +428,7 @@ class PanelFormulario(QWidget):
         self._extras = kept
         quitados = [e for e in antes if e not in kept and e != ind.short_name]
         # `Indice` (F1) no expone `.descripcion` — mostramos long_name + fórmula ASI.
-        texto = f"{ind.long_name}  ·  fórmula: {ind.formula}"
+        texto = f"{ind.long_name}\nFórmula: {ind.formula}"
         if quitados:
             texto += f"  ·  se destildaron por no compartir sensor: {', '.join(quitados)}"
         self.lbl_desc.setText(texto)
@@ -457,8 +531,11 @@ class PanelFormulario(QWidget):
         self._escala_manual = True
 
     def _aplicar_limites_fechas(self) -> None:
-        """Limita ambos calendarios al rango del sensor y fuerza inicio <= fin con
-        límites cruzados (Qt clampea; no se hace setDate). No emite `cambiado`."""
+        """Limita los calendarios al rango del sensor y fuerza Hasta >= Desde + 1 día con
+        límites cruzados (Qt clampea; no se hace setDate). filterDate excluye la fecha
+        final: Desde == Hasta daría 0 imágenes. Desde llega hasta el penúltimo día del
+        sensor y Hasta arranca el segundo, así el par siempre tiene al menos un día.
+        No emite `cambiado`."""
         if self._aplicando_limites:
             return
         sen = self._sensor_actual()
@@ -471,28 +548,34 @@ class PanelFormulario(QWidget):
         self.fecha_inicio.blockSignals(True)
         self.fecha_fin.blockSignals(True)
         try:
-            for de in (self.fecha_inicio, self.fecha_fin):
-                de.setDateRange(qmin, qmax)
-            self.fecha_inicio.setMaximumDate(self.fecha_fin.date())
-            self.fecha_fin.setMinimumDate(self.fecha_inicio.date())
+            self.fecha_inicio.setDateRange(qmin, qmax.addDays(-1))
+            self.fecha_fin.setDateRange(qmin.addDays(1), qmax)
+            self.fecha_inicio.setMaximumDate(self.fecha_fin.date().addDays(-1))
+            self.fecha_fin.setMinimumDate(self.fecha_inicio.date().addDays(1))
         finally:
             self.fecha_inicio.blockSignals(False)
             self.fecha_fin.blockSignals(False)
             self._aplicando_limites = False
 
     def actualizar_estimacion(self, receta: Receta | None) -> None:
-        """Texto de tamaño estimado bajo la escala; vacío si no hay receta/geometría válida."""
+        """Aviso vivo de tamaño bajo la escala (solo producto Imagen). La propiedad
+        dinámica `nivel` (sin_area | ok | aviso | alerta) queda para que el estilo la pinte."""
         if receta is None or receta.producto is not Producto.IMAGEN:
-            self.lbl_estimacion.setText("")   # la estimación de descarga solo aplica a imagen
+            self._mostrar_aviso("", "")         # la estimación de descarga solo aplica a imagen
             return
         try:
-            est = estimar_tamano_descarga(bbox_de(receta.geometria), receta.escala,
-                                          n_bandas=len(receta.indices), dtype="float32")
+            bbox = bbox_de(receta.geometria) if tiene_area(receta.geometria) else None
+            aviso = aviso_de_tamano(bbox, receta.escala, n_bandas=len(receta.indices),
+                                    descarga_directa=receta.salida == Salida.DESCARGA)
         except Exception:  # noqa: BLE001 — geometría vacía/inválida: etiqueta vacía, nunca levanta
-            self.lbl_estimacion.setText("")
+            self._mostrar_aviso("", "")
             return
-        self.lbl_estimacion.setText(
-            texto_estimacion(est, descarga_directa=receta.salida == Salida.DESCARGA))
+        self._mostrar_aviso(aviso.texto, aviso.nivel)
+
+    def _mostrar_aviso(self, texto: str, nivel: str) -> None:
+        self.lbl_estimacion.setText(texto)
+        self._form_resto.setRowVisible(self.lbl_estimacion, bool(texto))   # sin hueco si no aplica
+        tema.marcar(self.lbl_estimacion, "nivel", nivel)   # el color lo decide el QSS del tema
 
     def umbral_nubes(self) -> int:
         """Valor del spin de nubes (X de "< X %"), aunque el checkbox esté destildado."""
@@ -500,8 +583,9 @@ class PanelFormulario(QWidget):
 
     def receta_actual(self) -> Receta | None:
         """Arma la Receta desde el estado del form, o None si falta algo obligatorio
-        o si el AOI no se pudo resolver (ver `ultimo_error_aoi`)."""
+        o si no se pudo armar (motivo en `ultimo_error`)."""
         self._error_aoi = None
+        self._error_receta = None
         ind = self._indice_actual()
         sen = self._sensor_actual()
         descriptor = self.selector_aoi.descriptor()
@@ -514,8 +598,16 @@ class PanelFormulario(QWidget):
             return None
         tabla = self.producto_actual() is Producto.TABLA_POLIGONOS
         if tabla and self._features_aoi is None:
-            self._error_aoi = _TIP_TABLA_NO
+            self._error_receta = ("La tabla por polígono requiere un shapefile o GeoJSON con "
+                                  "polígonos; no está disponible con rectángulo ni dibujo.")
             return None
+        try:
+            return self._armar_receta(sen, geometria, tabla)
+        except RangoFechasInvalido as e:     # defensa: el constraint de los calendarios lo evita
+            self._error_receta = str(e)
+            return None
+
+    def _armar_receta(self, sen, geometria: dict, tabla: bool) -> Receta:
         return Receta(
             indices=self.indices_seleccionados(),                 # strings, no objetos Indice; [0] = principal
             sensor=sen.collection_id,                             # string, no el objeto Sensor
@@ -638,6 +730,9 @@ class PanelFormulario(QWidget):
         self.cambiado.emit()
         return avisos
 
-    def ultimo_error_aoi(self) -> str | None:
-        """Mensaje de `FuenteAOIError` de la última llamada a `receta_actual`, si la hubo."""
-        return self._error_aoi
+    def ultimo_error(self) -> str | None:
+        """Motivo legible por el que la última `receta_actual` devolvió None (zona, fechas
+        o tabla sin polígonos), o None si solo faltaba completar algo."""
+        if self._error_aoi:
+            return f"Zona inválida: {self._error_aoi}"
+        return self._error_receta

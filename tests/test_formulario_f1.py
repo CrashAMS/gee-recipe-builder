@@ -61,14 +61,15 @@ def test_min_calendarios_es_inicio_del_sensor(ventana):
     _indice_con(f, "COPERNICUS/S2_SR")
     _elegir_sensor(f, "COPERNICUS/S2_SR_HARMONIZED")
     assert f.fecha_inicio.minimumDate() == QDate(2017, 3, 28)
-    assert f.fecha_fin.minimumDate() == f.fecha_inicio.date() >= QDate(2017, 3, 28)
+    assert f.fecha_fin.minimumDate() == f.fecha_inicio.date().addDays(1)
+    assert f.fecha_inicio.date() >= QDate(2017, 3, 28)
 
 
 def test_fin_no_puede_quedar_antes_de_inicio(ventana):
     f = ventana.form
     f.fecha_inicio.setDate(QDate.currentDate().addMonths(-2))
     f.fecha_fin.setDate(QDate.currentDate().addYears(-1))
-    assert f.fecha_fin.date() >= f.fecha_inicio.date()
+    assert f.fecha_fin.date() > f.fecha_inicio.date()
 
 
 def test_cambiar_bbox_actualiza_etiqueta(ventana):
@@ -107,3 +108,75 @@ def test_max_calendarios_de_sensor_deprecado(ventana):
     _indice_con(f, "LANDSAT/LT05/C02")
     _elegir_sensor(f, "LANDSAT/LT05/C02")
     assert f.fecha_fin.maximumDate() == QDate(2012, 5, 5)
+
+
+# ---------- Hasta >= Desde + 1 día, también en el borde del rango del sensor ----------
+
+def test_desde_igual_hasta_es_imposible(ventana):
+    f = ventana.form
+    d = QDate.currentDate().addMonths(-3)
+    f.fecha_fin.setDate(d)
+    f.fecha_inicio.setDate(d)
+    assert f.fecha_inicio.date() < f.fecha_fin.date()
+    f.fecha_inicio.setDate(QDate.currentDate().addMonths(-6))
+    f.fecha_fin.setDate(f.fecha_inicio.date())
+    assert f.fecha_fin.date() == f.fecha_inicio.date().addDays(1)
+
+
+@pytest.mark.parametrize("sensor", ["LANDSAT/LT05/C02", "LANDSAT/LE07/C02", "LANDSAT/LC09/C02"])
+def test_cambiar_a_sensor_con_rango_acotado_deja_receta_valida(ventana, sensor):
+    """Con fechas fuera del rango del sensor, el clamp nunca deja Desde == Hasta."""
+    f = ventana.form
+    _bbox(ventana)
+    f.fecha_inicio.setDate(QDate(2015, 1, 1))
+    f.fecha_fin.setDate(QDate.currentDate())
+    _indice_con(f, sensor)
+    _elegir_sensor(f, sensor)
+    assert f.fecha_inicio.date() < f.fecha_fin.date()
+    assert f.receta_actual() is not None and f.ultimo_error() is None
+
+
+def test_error_de_fechas_se_explica_en_vez_de_escapar(ventana, monkeypatch):
+    """Si el constraint fallara, receta_actual devuelve None con el motivo (no levanta)."""
+    f = ventana.form
+    _bbox(ventana)
+    monkeypatch.setattr(type(f.fecha_fin), "date", lambda self: QDate(2000, 1, 1))
+    assert f.receta_actual() is None
+    assert "al menos un día" in f.ultimo_error()
+
+
+# ---------- aviso de tamaño con nivel ----------
+
+def test_aviso_marca_nivel_y_sin_area(ventana):
+    f = ventana.form
+    _bbox(ventana, oeste=-58.5, sur=-34.6, este=-58.4, norte=-34.5)
+    assert f.lbl_estimacion.property("nivel") == "ok"
+    assert "entra por descarga directa" in f.lbl_estimacion.text()
+    _bbox(ventana, oeste=-70.0, sur=-40.0, este=-55.0, norte=-25.0)
+    assert f.lbl_estimacion.property("nivel") in {"aviso", "alerta"}
+    assert "Drive" in f.lbl_estimacion.text()
+    f.selector_aoi.set_geometria_dibujada({"type": "Point", "coordinates": [-58.0, -34.0]})
+    assert f.lbl_estimacion.property("nivel") == "sin_area"
+    assert "sin área" in f.lbl_estimacion.text()
+
+
+# ---------- alto del selector de zona ----------
+
+def test_stack_de_zona_mide_solo_la_pagina_visible(ventana):
+    sel = ventana.form.selector_aoi
+    sel.tipo.setCurrentIndex(2)                 # bbox: 4 filas
+    alto_bbox = sel.stack.sizeHint().height()
+    sel.tipo.setCurrentIndex(0)                 # archivo: 1 fila
+    assert sel.stack.sizeHint().height() < alto_bbox
+
+
+def test_tabla_sin_poligonos_explica_motivo_sin_prefijo_de_zona(ventana):
+    from app.dominio.receta import Producto
+    f = ventana.form
+    _bbox(ventana)
+    f._features_aoi = None
+    idx = f.combo_producto.findData(Producto.TABLA_POLIGONOS)
+    f.combo_producto.model().item(idx).setEnabled(True)
+    f.combo_producto.setCurrentIndex(idx)
+    assert f.receta_actual() is None
+    assert f.ultimo_error().startswith("La tabla por polígono requiere")

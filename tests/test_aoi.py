@@ -143,3 +143,63 @@ def test_valor_json_normaliza_tipos_no_estandar():
     assert _valor_json(np.datetime64("2024-01-15")).startswith("2024-01-15")
     assert _valor_json(pd.Timestamp("2024-02-01")).startswith("2024-02-01")
     assert _valor_json(dt.date(2024, 3, 10)) == "2024-03-10"
+
+
+# ---------- validación en dos capas: CRS declarado, rango lon/lat, payload roto ----------
+
+_POLI = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}
+_POLI_UTM = {"type": "Polygon", "coordinates": [[[500000, 6170000], [501000, 6170000],
+             [501000, 6171000], [500000, 6170000]]]}
+
+
+@pytest.mark.parametrize("crs", [
+    {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::4326"}},
+    {"type": "name", "properties": {"name": "urn:ogc:def:crs:OGC:1.3:CRS84"}},
+])
+def test_geojson_crs_4326_declarado_se_acepta(crs):
+    assert desde_geojson_dict({**_POLI, "crs": crs})["type"] == "Polygon"
+
+
+def test_geojson_crs_proyectado_declarado_levanta():
+    gj = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+          "geometry": _POLI}], "crs": {"type": "name", "properties": {"name": "EPSG:32721"}}}
+    with pytest.raises(FuenteAOIError, match="EPSG:4326"):
+        desde_geojson_dict(gj)
+
+
+def test_geojson_utm_sin_declarar_levanta_por_rango():
+    with pytest.raises(FuenteAOIError, match="latitud/longitud"):
+        desde_geojson_dict(_POLI_UTM)
+
+
+@pytest.mark.parametrize("gj", [
+    [1, 2], "Polygon",
+    {"type": "Feature"},                                   # sin geometry -> KeyError
+    {"type": "FeatureCollection", "features": [{"x": 1}]},
+    {"type": "Polygon", "coordinates": "basura"},
+])
+def test_geojson_malformado_siempre_es_fuente_aoi_error(gj):
+    with pytest.raises(FuenteAOIError):
+        desde_geojson_dict(gj)
+
+
+def test_geojson_vacio_levanta():
+    with pytest.raises(FuenteAOIError, match="vacía"):
+        desde_geojson_dict({"type": "FeatureCollection", "features": []})
+
+
+def _geojson_utm_sin_crs(tmp_path):
+    p = tmp_path / "utm.geojson"
+    p.write_text(json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"lote": "A"}, "geometry": _POLI_UTM}]}), encoding="utf-8")
+    return p
+
+
+def test_archivo_geojson_utm_sin_crs_levanta_por_rango(tmp_path):
+    with pytest.raises(FuenteAOIError, match="utm.geojson"):
+        desde_archivo(_geojson_utm_sin_crs(tmp_path))
+
+
+def test_archivo_features_geojson_utm_sin_crs_levanta_por_rango(tmp_path):
+    with pytest.raises(FuenteAOIError, match="latitud/longitud"):
+        desde_archivo_features(_geojson_utm_sin_crs(tmp_path))

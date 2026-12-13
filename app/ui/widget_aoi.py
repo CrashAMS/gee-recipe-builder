@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QComboBox, QStackedWidget,
-    QLineEdit, QPushButton, QDoubleSpinBox, QFileDialog, QLabel,
+    QLineEdit, QPushButton, QDoubleSpinBox, QFileDialog, QLabel, QSizePolicy,
 )
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 
 
 class SelectorAOI(QWidget):
@@ -18,6 +18,7 @@ class SelectorAOI(QWidget):
         self._geom_dibujada: dict | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
         self.tipo = QComboBox()
         self.tipo.addItems([
             "Shapefile (.shp/.zip)", "GeoJSON (.geojson)", "Bounding box",
@@ -31,7 +32,20 @@ class SelectorAOI(QWidget):
         self.stack.addWidget(self._pagina_bbox())
         self.stack.addWidget(self._pagina_dibujado())
         self.tipo.currentIndexChanged.connect(self.stack.setCurrentIndex)
+        self.tipo.currentIndexChanged.connect(self._ajustar_alto_stack)
         self.tipo.currentIndexChanged.connect(self.cambiado)
+        self._ajustar_alto_stack()
+
+    def _ajustar_alto_stack(self, *_args) -> None:
+        """QStackedWidget reserva el alto de su página MÁS alta (bbox, 4 filas): con una
+        página corta quedaba un hueco vacío. Las páginas ocultas pasan a Ignored para que
+        el stack mida solo la visible."""
+        actual = self.stack.currentIndex()
+        for i in range(self.stack.count()):
+            pol = QSizePolicy.Policy.Preferred if i == actual else QSizePolicy.Policy.Ignored
+            self.stack.widget(i).setSizePolicy(pol, pol)
+        self.stack.adjustSize()
+        self.adjustSize()
 
     def _pagina_archivo(self, titulo: str, filtro: str) -> QWidget:
         w = QWidget()
@@ -79,6 +93,8 @@ class SelectorAOI(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         self._lbl_dibujado = QLabel("Ningún polígono dibujado todavía — usá el mapa.")
         self._lbl_dibujado.setWordWrap(True)
+        self._lbl_dibujado.setProperty("rol", "ayuda")
+        self._lbl_dibujado.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         v.addWidget(self._lbl_dibujado)
         return w
 

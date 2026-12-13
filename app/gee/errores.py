@@ -14,6 +14,11 @@ class DescargaExcedeLimite(ErrorEjecucionGEE):
     """La descarga directa excede 32MB / 10000px por lado → camino Drive (F4)."""
 
 
+class ColeccionVacia(ErrorEjecucionGEE):
+    """Sensor + fechas + zona (+ filtro de nubes) no dejaron ninguna imagen. Aborto
+    temprano en `construir_imagen`, común a descarga, preview, export y tabla."""
+
+
 class ErrorGEEDesconocido(ErrorEjecucionGEE):
     """EEException no reconocida — se propaga el mensaje crudo."""
 

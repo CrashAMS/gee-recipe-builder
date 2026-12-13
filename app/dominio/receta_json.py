@@ -10,7 +10,7 @@ from datetime import date
 from dataclasses import MISSING, dataclass, fields
 from enum import Enum
 
-from app.dominio.errores import RecetaJSONInvalida
+from app.dominio.errores import RangoFechasInvalido, RecetaJSONInvalida
 from app.dominio.receta import Receta
 
 VERSION = 1
@@ -119,7 +119,7 @@ def desde_json(texto: str) -> RecetaCargada:
     _validar_tipos(kwargs)
     try:                      # campos desconocidos del JSON se ignoran (forward-compat)
         receta = Receta(**kwargs)
-    except (ValueError, TypeError) as e:
+    except (ValueError, TypeError, RangoFechasInvalido) as e:
         raise RecetaJSONInvalida(f"Valor inválido en la receta: {e}") from e
 
     aoi = raiz.get("aoi")

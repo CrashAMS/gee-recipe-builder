@@ -4,6 +4,16 @@ import json
 from PySide6.QtCore import QObject, Signal, Slot
 
 
+def _tiene_forma_de_geojson(payload) -> bool:
+    """Primera capa de la validación de AOI: estructura mínima. `json.loads` acepta
+    listas, números y strings; sin este chequeo llegarían como falso dict a la señal
+    `aoi_recibida(dict)`. El vocabulario GeoJSON (qué `type`, CRS, rango lon/lat) lo
+    decide `app.dominio.aoi.desde_geojson_dict` (segunda capa)."""
+    return (isinstance(payload, dict)
+            and isinstance(payload.get("type"), str)
+            and bool(payload["type"]))
+
+
 class MapBridge(QObject):
     """Cachea el último GeoJSON y lo empuja por señal. NO hay pull síncrono desde JS."""
 
@@ -20,6 +30,8 @@ class MapBridge(QObject):
             geometria = json.loads(geojson)
         except json.JSONDecodeError:
             return  # payload inválido: ignorar en silencio (no romper la UI)
+        if not _tiene_forma_de_geojson(geometria):
+            return  # sin estructura mínima de GeoJSON: mismo descarte silencioso
         self._ultima_geometria = geometria
         self.aoi_recibida.emit(geometria)
 

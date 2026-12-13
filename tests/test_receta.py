@@ -97,3 +97,23 @@ def test_serie_acepta_todos_los_periodos(p):
 def test_nombre_bandas():
     assert nombre_bandas(["NDVI"]) == "NDVI"
     assert nombre_bandas(["NDVI", "EVI", "NDWI"]) == "NDVI-EVI-NDWI"
+
+
+# ---------- rango de fechas ----------
+from app.dominio.errores import RangoFechasInvalido, RecetaJSONInvalida  # noqa: E402
+
+
+@pytest.mark.parametrize("ini, fin", [("2023-05-01", "2023-05-01"), ("2023-05-02", "2023-05-01")])
+def test_rango_vacio_o_invertido_levanta(ini, fin):
+    with pytest.raises(RangoFechasInvalido, match="al menos un día"):
+        _receta(fecha_inicio=ini, fecha_fin=fin)
+
+
+def test_rango_de_un_dia_es_valido():
+    assert _receta(fecha_inicio="2023-05-01", fecha_fin="2023-05-02").fecha_fin == "2023-05-02"
+
+
+def test_json_con_fechas_invertidas_es_receta_invalida():
+    texto = a_json(_receta()).replace('"2023-12-31"', '"2022-12-31"')
+    with pytest.raises(RecetaJSONInvalida, match="al menos un día"):
+        desde_json(texto)
