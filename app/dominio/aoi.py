@@ -190,6 +190,15 @@ def bbox_de(geometria: dict) -> tuple[float, float, float, float]:
     return tuple(shape(geometria).bounds)
 
 
+def tiene_area(geometria: dict) -> bool:
+    """True si la geometría encierra superficie (polígono no vacío). Punto, línea o
+    geometría ilegible -> False. Sin GEE."""
+    try:
+        return shape(geometria).area > 0
+    except Exception:  # noqa: BLE001 — geometría basura no debe romper el form en vivo
+        return False
+
+
 class FuenteAOI:
     """Fachada de conveniencia — agrupa las funciones libres bajo un único nombre
     importable. Es sólo un namespace: no hay estado ni instancias, todo son
@@ -201,3 +210,4 @@ class FuenteAOI:
     desde_archivo_features = staticmethod(desde_archivo_features)
     desde_descriptor = staticmethod(desde_descriptor)
     bbox_de = staticmethod(bbox_de)
+    tiene_area = staticmethod(tiene_area)

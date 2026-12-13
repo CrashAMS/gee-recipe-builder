@@ -10,9 +10,9 @@ from pathlib import Path
 from PySide6.QtCore import Signal, QDate, Qt
 
 from app.dominio import catalogo
-from app.dominio.aoi import FuenteAOI, bbox_de
-from app.dominio.estimador import estimar_tamano_descarga, texto_estimacion
-from app.dominio.errores import FuenteAOIError
+from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
+from app.dominio.estimador import aviso_de_tamano
+from app.dominio.errores import FuenteAOIError, RangoFechasInvalido
 from app.dominio.receta import PERIODOS, Producto, Receta, Salida
 from app.ui.widget_parametros import PanelParametros
 from app.ui.widget_aoi import SelectorAOI
@@ -43,6 +43,7 @@ class PanelFormulario(QWidget):
         super().__init__(parent)
         raiz = QVBoxLayout(self)
         self._error_aoi: str | None = None
+        self._error_fechas: str | None = None
         self._escala_manual = False          # True solo si el usuario editó la escala
         self._aplicando_limites = False
         self._extras: list[str] = []         # índices tildados además del principal, en orden de tildado
@@ -457,8 +458,11 @@ class PanelFormulario(QWidget):
         self._escala_manual = True
 
     def _aplicar_limites_fechas(self) -> None:
-        """Limita ambos calendarios al rango del sensor y fuerza inicio <= fin con
-        límites cruzados (Qt clampea; no se hace setDate). No emite `cambiado`."""
+        """Limita los calendarios al rango del sensor y fuerza Hasta >= Desde + 1 día con
+        límites cruzados (Qt clampea; no se hace setDate). filterDate excluye la fecha
+        final: Desde == Hasta daría 0 imágenes. Desde llega hasta el penúltimo día del
+        sensor y Hasta arranca el segundo, así el par siempre tiene al menos un día.
+        No emite `cambiado`."""
         if self._aplicando_limites:
             return
         sen = self._sensor_actual()
@@ -471,28 +475,36 @@ class PanelFormulario(QWidget):
         self.fecha_inicio.blockSignals(True)
         self.fecha_fin.blockSignals(True)
         try:
-            for de in (self.fecha_inicio, self.fecha_fin):
-                de.setDateRange(qmin, qmax)
-            self.fecha_inicio.setMaximumDate(self.fecha_fin.date())
-            self.fecha_fin.setMinimumDate(self.fecha_inicio.date())
+            self.fecha_inicio.setDateRange(qmin, qmax.addDays(-1))
+            self.fecha_fin.setDateRange(qmin.addDays(1), qmax)
+            self.fecha_inicio.setMaximumDate(self.fecha_fin.date().addDays(-1))
+            self.fecha_fin.setMinimumDate(self.fecha_inicio.date().addDays(1))
         finally:
             self.fecha_inicio.blockSignals(False)
             self.fecha_fin.blockSignals(False)
             self._aplicando_limites = False
 
     def actualizar_estimacion(self, receta: Receta | None) -> None:
-        """Texto de tamaño estimado bajo la escala; vacío si no hay receta/geometría válida."""
+        """Aviso vivo de tamaño bajo la escala (solo producto Imagen). La propiedad
+        dinámica `nivel` (sin_area | ok | aviso | alerta) queda para que el estilo la pinte."""
         if receta is None or receta.producto is not Producto.IMAGEN:
-            self.lbl_estimacion.setText("")   # la estimación de descarga solo aplica a imagen
+            self._mostrar_aviso("", "")         # la estimación de descarga solo aplica a imagen
             return
         try:
-            est = estimar_tamano_descarga(bbox_de(receta.geometria), receta.escala,
-                                          n_bandas=len(receta.indices), dtype="float32")
+            bbox = bbox_de(receta.geometria) if tiene_area(receta.geometria) else None
+            aviso = aviso_de_tamano(bbox, receta.escala, n_bandas=len(receta.indices),
+                                    descarga_directa=receta.salida == Salida.DESCARGA)
         except Exception:  # noqa: BLE001 — geometría vacía/inválida: etiqueta vacía, nunca levanta
-            self.lbl_estimacion.setText("")
+            self._mostrar_aviso("", "")
             return
-        self.lbl_estimacion.setText(
-            texto_estimacion(est, descarga_directa=receta.salida == Salida.DESCARGA))
+        self._mostrar_aviso(aviso.texto, aviso.nivel)
+
+    def _mostrar_aviso(self, texto: str, nivel: str) -> None:
+        self.lbl_estimacion.setText(texto)
+        if self.lbl_estimacion.property("nivel") != nivel:
+            self.lbl_estimacion.setProperty("nivel", nivel)
+            self.lbl_estimacion.style().unpolish(self.lbl_estimacion)
+            self.lbl_estimacion.style().polish(self.lbl_estimacion)
 
     def umbral_nubes(self) -> int:
         """Valor del spin de nubes (X de "< X %"), aunque el checkbox esté destildado."""
@@ -502,6 +514,7 @@ class PanelFormulario(QWidget):
         """Arma la Receta desde el estado del form, o None si falta algo obligatorio
         o si el AOI no se pudo resolver (ver `ultimo_error_aoi`)."""
         self._error_aoi = None
+        self._error_fechas = None
         ind = self._indice_actual()
         sen = self._sensor_actual()
         descriptor = self.selector_aoi.descriptor()
@@ -516,6 +529,13 @@ class PanelFormulario(QWidget):
         if tabla and self._features_aoi is None:
             self._error_aoi = _TIP_TABLA_NO
             return None
+        try:
+            return self._armar_receta(sen, geometria, tabla)
+        except RangoFechasInvalido as e:     # defensa: el constraint de los calendarios lo evita
+            self._error_fechas = str(e)
+            return None
+
+    def _armar_receta(self, sen, geometria: dict, tabla: bool) -> Receta:
         return Receta(
             indices=self.indices_seleccionados(),                 # strings, no objetos Indice; [0] = principal
             sensor=sen.collection_id,                             # string, no el objeto Sensor
@@ -637,6 +657,13 @@ class PanelFormulario(QWidget):
             self.blockSignals(False)
         self.cambiado.emit()
         return avisos
+
+    def ultimo_error(self) -> str | None:
+        """Motivo legible por el que la última `receta_actual` devolvió None (zona o
+        fechas), o None si solo faltaba completar algo."""
+        if self._error_aoi:
+            return f"Zona inválida: {self._error_aoi}"
+        return self._error_fechas
 
     def ultimo_error_aoi(self) -> str | None:
         """Mensaje de `FuenteAOIError` de la última llamada a `receta_actual`, si la hubo."""

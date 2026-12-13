@@ -320,9 +320,9 @@ class VentanaPrincipal(QMainWindow):
         if receta is _SIN_ARMAR:
             receta = self.form.receta_actual()
         if receta is None:
-            error_aoi = self.form.ultimo_error_aoi()
-            if error_aoi:
-                self.visor.mostrar(f"// AOI inválida: {error_aoi}")
+            error = self.form.ultimo_error()
+            if error:
+                self.visor.mostrar(f"// {error}")
             else:
                 self.visor.mostrar("// Completá el formulario (índice, sensor y zona) para ver el script.")
             return
@@ -339,7 +339,8 @@ class VentanaPrincipal(QMainWindow):
         receta = self.form.receta_actual()
         if receta is None:
             QMessageBox.warning(self, "Receta incompleta",
-                                "Completá índice, sensor y zona antes de ejecutar.")
+                                self.form.ultimo_error()
+                                or "Completá índice, sensor y zona antes de ejecutar.")
             return
         # Onboarding del Cloud project (decisión #11, PRD user story 10):
         # sin project configurado, asegurar_sesion levantaría ErrorAuthGEE en el worker.

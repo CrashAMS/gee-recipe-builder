@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QComboBox, QStackedWidget,
-    QLineEdit, QPushButton, QDoubleSpinBox, QFileDialog, QLabel,
+    QLineEdit, QPushButton, QDoubleSpinBox, QFileDialog, QLabel, QSizePolicy,
 )
 from PySide6.QtCore import Signal
 
@@ -31,7 +31,20 @@ class SelectorAOI(QWidget):
         self.stack.addWidget(self._pagina_bbox())
         self.stack.addWidget(self._pagina_dibujado())
         self.tipo.currentIndexChanged.connect(self.stack.setCurrentIndex)
+        self.tipo.currentIndexChanged.connect(self._ajustar_alto_stack)
         self.tipo.currentIndexChanged.connect(self.cambiado)
+        self._ajustar_alto_stack()
+
+    def _ajustar_alto_stack(self, *_args) -> None:
+        """QStackedWidget reserva el alto de su página MÁS alta (bbox, 4 filas): con una
+        página corta quedaba un hueco vacío. Las páginas ocultas pasan a Ignored para que
+        el stack mida solo la visible."""
+        actual = self.stack.currentIndex()
+        for i in range(self.stack.count()):
+            pol = QSizePolicy.Policy.Preferred if i == actual else QSizePolicy.Policy.Ignored
+            self.stack.widget(i).setSizePolicy(pol, pol)
+        self.stack.adjustSize()
+        self.adjustSize()
 
     def _pagina_archivo(self, titulo: str, filtro: str) -> QWidget:
         w = QWidget()
