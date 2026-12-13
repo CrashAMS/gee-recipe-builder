@@ -15,11 +15,13 @@ def con_tema():
     """Aplica el tema global y lo revierte al final (el resto de la suite corre sin él)."""
     app = QApplication.instance()
     estilo_previo, hoja_previa, paleta_previa = app.style().name(), app.styleSheet(), app.palette()
+    fuente_previa = app.font()
     tema.aplicar_tema(app)
     yield app
     app.setStyleSheet(hoja_previa)
     app.setStyle(estilo_previo)
     app.setPalette(paleta_previa)
+    app.setFont(fuente_previa)
 
 
 def test_aplicar_tema_no_rompe_y_define_el_primario(qtbot, con_tema):

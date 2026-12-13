@@ -572,6 +572,7 @@ class VentanaPrincipal(QMainWindow):
         s.error.connect(dlg.on_error)
         s.finalizado.connect(dlg.on_finalizado)
         dlg.cancelacion_pedida.connect(worker.solicitar_cancelacion)
+        s.finalizado.connect(lambda: self.statusBar().showMessage("Serie temporal: cálculo finalizado (ver la ventana de la serie).", 8000))
         self._dialogo_serie, self._worker_serie = dlg, worker
         dlg.show()
         self.statusBar().showMessage(f"Calculando la serie temporal: {len(lista)} períodos…")
@@ -794,6 +795,7 @@ class VentanaPrincipal(QMainWindow):
         if self._preview_interactivo:
             self.lbl_preview.setText(f"{titulo} — ver detalle.")
             self.lbl_preview.setToolTip("")
+            self.statusBar().showMessage(titulo, 10000)
             QMessageBox.critical(self, titulo, mensaje)
             return
         primera = mensaje.strip().splitlines()[0] if mensaje.strip() else ""
@@ -813,6 +815,7 @@ class VentanaPrincipal(QMainWindow):
         if not self._preview_resuelto:   # disparo automático sin sesión GEE (B2): sin OAuth
             self.lbl_preview.setText("Preview no generado: sin sesión GEE (usá «Refrescar preview»).")
             tema.marcar(self.lbl_preview, "estado", "ok")
+            self.statusBar().showMessage("Preview no generado: sin sesión GEE.", 10000)
         if self._preview_pendiente:
             interactivo, self._pendiente_interactivo = self._pendiente_interactivo, False
             self._preview_pendiente = False
