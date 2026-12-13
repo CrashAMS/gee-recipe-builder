@@ -51,3 +51,9 @@ def test_la_serie_no_aborta_por_coleccion_vacia(fake_ee):
     _con_conteos(fake_ee, total=0, filtradas=0)
     ejecutor.construir_coleccion(_sol())          # la serie resuelve n=0 por período
     assert fake_ee.getinfo_llamadas == 0
+
+
+def test_mensaje_usa_el_nombre_legible_del_sensor(fake_ee):
+    _con_conteos(fake_ee, total=0, filtradas=0)
+    with pytest.raises(ColeccionVacia, match=r"Sentinel-2 SR \(harmonizado\)"):
+        ejecutor.construir_imagen(_sol())

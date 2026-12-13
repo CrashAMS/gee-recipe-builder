@@ -6,6 +6,7 @@ import eemont  # noqa: F401  (monkeypatcha ee.ImageCollection / ee.Image)
 
 from app.dominio import estimador  # F1 [HALLAZGO-1.4] — ver nota abajo
 from app.dominio import tabla_poligonos as _tabla
+from app.dominio.catalogo.sensores import PERFILES
 from .descarga import descargar_imagen
 from .errores import ColeccionVacia, DescargaExcedeLimite, ErrorEjecucionGEE
 
@@ -85,7 +86,9 @@ def _verificar_no_vacia(sol: SolicitudEjecucion, base, filtrada) -> None:
         partes["filtradas"] = filtrada.size()
     res = ee.Dictionary(partes).getInfo()
     total = int(res.get("total") or 0)
-    rango = (f"{sol.collection_id} entre {sol.fecha_inicio} y {sol.fecha_fin} sobre la "
+    perfil = PERFILES.get(sol.collection_id)
+    sensor = perfil.display_name if perfil else sol.collection_id
+    rango = (f"{sensor} entre {sol.fecha_inicio} y {sol.fecha_fin} sobre la "
              "zona elegida (la fecha final no se incluye en la búsqueda)")
     if total == 0:
         raise ColeccionVacia(
