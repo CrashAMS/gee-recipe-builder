@@ -1,9 +1,22 @@
 let map, bridge = null, capaAOI = null, capaPreview = null, controlLeyenda = null;
+// Opacidad de la capa del preview (0–1). Default 0.85 = `_OPACIDAD_PREVIEW_DEFAULT` de
+// ventana_principal.py; la cambia el slider vía setOpacidadPreview().
+let opacidadPreview = 0.85;
 
 function initMapa() {
-  map = L.map('map').setView([-34.6, -58.4], 5);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  // worldCopyJump: al panear cruzando el antimeridiano el mapa salta a la copia principal,
+  // así una zona dibujada no sale con longitudes fuera de ±180 (que el dominio rechaza).
+  map = L.map('map', { worldCopyJump: true }).setView([-34.6, -58.4], 5);
+  // Base satelital (Esri World Imagery, sin API key) por default; OSM queda como
+  // alternativa para ver caminos y nombres de lugares.
+  const satelital = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    { maxZoom: 19, attribution: 'Imágenes © Esri, Maxar, Earthstar Geographics' });
+  const calles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                             { maxZoom: 19, attribution: '© OpenStreetMap' });
+  satelital.addTo(map);
+  L.control.layers({ 'Satélite': satelital, 'Calles (OpenStreetMap)': calles }, null,
+                   { position: 'topright' }).addTo(map);
 
   // Solo polígono y rectángulo para AOI (decisión #11)
   map.pm.addControls({
@@ -35,7 +48,7 @@ function emitirAOI(layer) {
 function cargarPreview(urlFormat, vis) {
   if (!map) return;
   if (capaPreview) map.removeLayer(capaPreview);
-  capaPreview = L.tileLayer(urlFormat, { maxZoom: 20, opacity: 0.75 }).addTo(map);
+  capaPreview = L.tileLayer(urlFormat, { maxZoom: 20, opacity: opacidadPreview }).addTo(map);
   if (vis) mostrarLeyenda(vis); else limpiarLeyenda();
 }
 function limpiarPreview() {
@@ -43,13 +56,22 @@ function limpiarPreview() {
   if (capaPreview) { map.removeLayer(capaPreview); capaPreview = null; }
   limpiarLeyenda();
 }
-// vis = {min, max, palette: [colores CSS ya normalizados en Python], nota?: string}
+function setOpacidadPreview(porcentaje) {
+  opacidadPreview = Math.max(0, Math.min(100, Number(porcentaje))) / 100;
+  if (capaPreview) capaPreview.setOpacity(opacidadPreview);
+}
+// vis = {min, max, palette: [colores CSS ya normalizados en Python],
+//        titulo?: string (banda), nota?: string, nota_aviso?: bool}
 function mostrarLeyenda(vis) {
   if (!map) return;
   limpiarLeyenda();   // idempotente: una sola leyenda viva
   controlLeyenda = L.control({ position: 'bottomright' });
   controlLeyenda.onAdd = function () {
     const div = L.DomUtil.create('div', 'leyenda-preview');
+    if (vis.titulo) {
+      const titulo = L.DomUtil.create('div', 'leyenda-titulo', div);
+      titulo.textContent = vis.titulo;
+    }
     const colores = (vis.palette && vis.palette.length > 1) ? vis.palette : ['#ffffff', '#008000'];
     const barra = L.DomUtil.create('div', 'leyenda-barra', div);
     barra.style.background = 'linear-gradient(to right, ' + colores.join(', ') + ')';
@@ -57,9 +79,10 @@ function mostrarLeyenda(vis) {
     const fmt = (v) => String(Number(Number(v).toFixed(3)));
     etiquetas.innerHTML = '<span>' + fmt(vis.min) + '</span><span>' + fmt(vis.max) + '</span>';
     if (vis.nota) {
-      const nota = L.DomUtil.create('div', 'leyenda-nota', div);
-      nota.textContent = '(' + vis.nota + ')';
+      const nota = L.DomUtil.create('div', vis.nota_aviso ? 'leyenda-nota aviso' : 'leyenda-nota', div);
+      nota.textContent = vis.nota;
     }
+    L.DomEvent.disableClickPropagation(div);
     return div;
   };
   controlLeyenda.addTo(map);

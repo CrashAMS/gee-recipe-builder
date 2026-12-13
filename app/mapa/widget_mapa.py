@@ -59,13 +59,18 @@ class WidgetMapa(QWidget):
         return self._bridge.ultima_geometria
 
     def cargar_preview(self, url_format: str, vis_leyenda: dict | None = None) -> None:
-        """Pinta los tiles; `vis_leyenda` (min/max/palette ya normalizados + nota opcional)
-        dibuja la leyenda. Sin él, se quita la leyenda."""
+        """Pinta los tiles; `vis_leyenda` (min/max/palette ya normalizados + `titulo`,
+        `nota` y `nota_aviso` opcionales) dibuja la leyenda. Sin él, se quita la leyenda."""
         self._view.page().runJavaScript(
             f"cargarPreview({json.dumps(url_format)}, {json.dumps(vis_leyenda)});")
 
     def limpiar_preview(self) -> None:
         self._view.page().runJavaScript("limpiarPreview();")
+
+    def set_opacidad(self, porcentaje: int) -> None:
+        """Opacidad de la capa del preview, 0–100 (no relanza el preview)."""
+        valor = max(0, min(100, int(porcentaje)))
+        self._view.page().runJavaScript(f"setOpacidadPreview({valor});")
 
     def closeEvent(self, event):
         self._servidor.detener()

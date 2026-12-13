@@ -132,10 +132,12 @@ def test_on_preview_ok_pasa_vis_al_stub(ventana):
     url, vis = ventana._mapa.previews_cargados[-1]
     assert url == "https://t/{z}"
     assert vis["palette"] == ["#FFFFFF", "green"] and (vis["min"], vis["max"]) == (0.1, 0.9)
-    assert vis["nota"] == ""
+    assert vis["nota"] == "colores ajustados a los percentiles 2–98 de la zona"
+    assert vis["nota_aviso"] is False and vis["titulo"] == ventana._banda_preview()
     assert (ventana.spin_min.value(), ventana.spin_max.value()) == (0.1, 0.9)
     ventana._on_preview_ok(PreviewResultado("u", {"min": 0, "max": 1, "palette": ["white"]}, False))
-    assert ventana._mapa.previews_cargados[-1][1]["nota"] == "rango no estimado"
+    ultima = ventana._mapa.previews_cargados[-1][1]
+    assert ultima["nota"].startswith("rango fijo") and ultima["nota_aviso"] is True
 
 
 def test_cambiar_paleta_relanza_worker_con_vis_params(ventana, qtbot, monkeypatch):
@@ -383,3 +385,38 @@ def test_preview_automatico_sin_sesion_no_abre_oauth(ventana, monkeypatch):
     w.senales.finalizado.connect(lambda: fin.append(1))
     workers.WorkerPreview.run(w)
     assert con_lock == [True] and errores == [] and fin == [1]
+
+
+# ---------- preview: opacidad, errores sin modal, RdYlGn ----------
+
+def test_slider_de_opacidad_no_relanza_el_preview(ventana, monkeypatch):
+    lanzados = []
+    monkeypatch.setattr(ventana.pool, "start", lambda w: lanzados.append(w))
+    ventana.slider_opacidad.setValue(40)
+    assert ventana._mapa.opacidades[-1] == 40 and "40 %" in ventana.lbl_opacidad.text()
+    assert lanzados == []
+
+
+def test_error_del_auto_preview_no_abre_modal(ventana, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    modales = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: modales.append(a))
+    ventana._preview_interactivo = False
+    ventana._on_preview_error("ColeccionVacia", "No hay imágenes de X entre A y B.\n\nProbá…")
+    assert modales == []
+    assert "No hay imágenes" in ventana.lbl_preview.text()
+    assert "Probá" in ventana.lbl_preview.toolTip()
+
+
+def test_error_del_preview_por_boton_abre_modal_con_titulo_legible(ventana, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    modales = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: modales.append(a))
+    ventana._preview_interactivo = True
+    ventana._on_preview_error("ColeccionVacia", "No hay imágenes.")
+    assert modales and modales[0][1] == "No hay imágenes para esta búsqueda"
+
+
+def test_paleta_rdylgn_disponible_con_nombre_legible(ventana):
+    pos = ventana.combo_paleta.findData("RdYlGn")
+    assert pos >= 0 and ventana.combo_paleta.itemText(pos) == "Rojo-amarillo-verde"

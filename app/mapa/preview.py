@@ -30,7 +30,10 @@ PALETAS: dict[str, list[str]] = {
     "suelo": ["FFF7EC", "FDD49E", "FC8D59", "B30000", "7F2704"],
     "nieve": ["000000", "3182BD", "9ECAE1", "DEEBF7", "FFFFFF"],
     "genérica": ["440154", "3B528B", "21908C", "5DC863", "FDE725"],
+    # ColorBrewer RdYlGn (7 clases, divergente): rojo = bajo, verde = alto.
+    "RdYlGn": ["D73027", "FC8D59", "FEE08B", "FFFFBF", "D9EF8B", "91CF60", "1A9850"],
 }
+_ETIQUETA_PALETA = {"RdYlGn": "Rojo-amarillo-verde"}
 PALETA_GENERICA = "genérica"
 _PALETA_POR_DOMINIO = {
     "vegetation": "vegetación", "water": "agua", "burn": "quemado",
@@ -45,6 +48,11 @@ class PreviewResultado:
     url: str
     vis: dict
     estirado: bool
+
+
+def etiqueta_paleta(nombre: str) -> str:
+    """Texto del selector de paletas (la clave de `PALETAS` sigue siendo el dato)."""
+    return _ETIQUETA_PALETA.get(nombre, nombre.capitalize())
 
 
 def paleta_por_dominio(dominio: str | None) -> str:

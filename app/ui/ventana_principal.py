@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QScrollArea, QSplitter,
     QPushButton, QLabel, QFileDialog, QInputDialog, QMessageBox,
-    QComboBox, QDoubleSpinBox, QHBoxLayout,
+    QComboBox, QDoubleSpinBox, QHBoxLayout, QSlider,
 )
 from PySide6.QtCore import Qt, QThreadPool, QTimer
 
@@ -20,7 +20,7 @@ from app.dominio.receta import Producto, Salida, nombre_bandas
 from app.dominio.receta_json import a_json, desde_json
 from app.gee import config
 from app.gee.exportador import ConfigExportTabla
-from app.mapa.preview import PALETAS, paleta_por_dominio, vis_para_leyenda
+from app.mapa.preview import PALETAS, etiqueta_paleta, paleta_por_dominio, vis_para_leyenda
 from app.mapa.widget_mapa import QtWebEngineNoDisponible, WidgetMapa
 from app.ui.dialogos.dialogo_export import DialogoExportDrive
 from app.ui.dialogos.dialogo_serie import DialogoSerie
@@ -36,6 +36,14 @@ from app.ui.workers import (
 # Debounce del auto-refresh de preview al cambiar la receta (decisión #6 F3b):
 # regenerar mapid en cada cambio, pero sin saturar GEE en cada tecla/spin.
 _DEBOUNCE_PREVIEW_MS = 800
+# Opacidad inicial de la capa del preview (%). Duplicada a propósito en mapa.js (`opacidadPreview`).
+_OPACIDAD_PREVIEW_DEFAULT = 85
+# Títulos legibles para errores del ejecutor que un usuario puede resolver solo.
+_TITULO_ERROR = {"ColeccionVacia": "No hay imágenes para esta búsqueda"}
+
+
+def _titulo_error(base: str, tipo: str) -> str:
+    return _TITULO_ERROR.get(tipo, f"{base} ({tipo})")
 # PERF-3: con una FeatureCollection grande embebida (tabla por polígono) compilar y pintar
 # el script en cada tecla bloquea el hilo GUI: se debouncea el visor.
 _DEBOUNCE_SCRIPT_MS = 300
@@ -89,7 +97,7 @@ class VentanaPrincipal(QMainWindow):
         # Paleta y rango manual del preview: solo UI, no entran en la Receta ni en los scripts.
         self.combo_paleta = QComboBox()
         for nombre in PALETAS:
-            self.combo_paleta.addItem(nombre.capitalize(), nombre)
+            self.combo_paleta.addItem(etiqueta_paleta(nombre), nombre)
         self.spin_min = QDoubleSpinBox()
         self.spin_max = QDoubleSpinBox()
         for sp, tip in ((self.spin_min, "Mínimo del preview"), (self.spin_max, "Máximo del preview")):
@@ -109,6 +117,16 @@ class VentanaPrincipal(QMainWindow):
         fila_vis.addWidget(self.spin_max)
         fila_vis.addWidget(self.btn_auto)
         lay_mapa.addLayout(fila_vis)
+        # Opacidad de la capa del preview: solo cambia cómo se ve, no relanza el cálculo.
+        self.slider_opacidad = QSlider(Qt.Orientation.Horizontal)
+        self.slider_opacidad.setRange(0, 100)
+        self.slider_opacidad.setValue(_OPACIDAD_PREVIEW_DEFAULT)
+        self.slider_opacidad.setToolTip("Transparencia del índice sobre el mapa base")
+        self.lbl_opacidad = QLabel(f"Opacidad {_OPACIDAD_PREVIEW_DEFAULT} %")
+        fila_opacidad = QHBoxLayout()
+        fila_opacidad.addWidget(self.lbl_opacidad)
+        fila_opacidad.addWidget(self.slider_opacidad, 1)
+        lay_mapa.addLayout(fila_opacidad)
         lay_mapa.addWidget(self.lbl_preview)
         panel_mapa = QWidget()
         panel_mapa.setLayout(lay_mapa)
@@ -159,6 +177,8 @@ class VentanaPrincipal(QMainWindow):
         # pool y `finalizado` lo baja siempre (éxito o error), así el flag nunca se traba.
         self._preview_en_curso = False
         self._preview_pendiente = False  # B1: pedido descartado con otro en vuelo → se reencola
+        self._pendiente_interactivo = False  # algún pedido encolado vino del botón
+        self._preview_interactivo = False    # origen del lanzamiento en vuelo (decide modal o no)
         self._preview_resuelto = False   # ok/error llegó; si no, fue un disparo sin sesión
         self._debounce_preview = QTimer(self)
         self._debounce_preview.setSingleShot(True)
@@ -179,6 +199,7 @@ class VentanaPrincipal(QMainWindow):
         self.spin_min.valueChanged.connect(self._on_rango_manual)
         self.spin_max.valueChanged.connect(self._on_rango_manual)
         self.btn_auto.clicked.connect(self._on_auto)
+        self.slider_opacidad.valueChanged.connect(self._on_opacidad)
         self._sincronizar_paleta_dominio()
         # Recuperación de exports pendientes, diferida para no demorar la apertura.
         QTimer.singleShot(0, self, self._recuperar_exports)
@@ -403,7 +424,7 @@ class VentanaPrincipal(QMainWindow):
             if respuesta == QMessageBox.StandardButton.Yes and self._receta_en_curso is not None:
                 self._lanzar_construccion_export(self._receta_en_curso)
             return
-        QMessageBox.critical(self, f"Error ({tipo})", mensaje)
+        QMessageBox.critical(self, _titulo_error("Error", tipo), mensaje)
 
     def _on_fin(self) -> None:
         self.btn_ejecutar.setEnabled(True)
@@ -495,7 +516,7 @@ class VentanaPrincipal(QMainWindow):
 
     def _on_tabla_error(self, tipo: str, mensaje: str) -> None:
         self._tabla_en_curso = None
-        QMessageBox.critical(self, f"Error en la tabla ({tipo})", mensaje)
+        QMessageBox.critical(self, _titulo_error("Error en la tabla", tipo), mensaje)
 
     # ---- camino Drive/Cloud (F4) ----
     def _lanzar_construccion_export(self, receta) -> None:
@@ -536,7 +557,7 @@ class VentanaPrincipal(QMainWindow):
         self.statusBar().showMessage(f"No se pudo lanzar el export: {mensaje.splitlines()[0]}", 10000)
 
     def _on_error_export(self, tipo: str, mensaje: str) -> None:
-        QMessageBox.critical(self, f"Error al preparar el export ({tipo})", mensaje)
+        QMessageBox.critical(self, _titulo_error("Error al preparar el export", tipo), mensaje)
 
     def _lanzar_preview(self, interactivo: bool) -> None:
         """Construye la ee.Image de la receta actual y refresca el tile de preview en el mapa.
@@ -551,6 +572,7 @@ class VentanaPrincipal(QMainWindow):
         ese único hilo — partirlo entre dos hilos cuelga getMapId (visto en vivo)."""
         if self._preview_en_curso:
             self._preview_pendiente = True   # B1: se reencola al terminar el que está en vuelo
+            self._pendiente_interactivo = self._pendiente_interactivo or interactivo
             return
         receta = self.form.receta_actual()
         if receta is None:
@@ -580,6 +602,7 @@ class VentanaPrincipal(QMainWindow):
                           "palette": paleta}
         self._preview_en_curso = True
         self._preview_resuelto = False
+        self._preview_interactivo = interactivo
         self.btn_preview.setEnabled(False)
         self.btn_preview.setText("Generando preview…")
         self.lbl_preview.setText("Generando preview… (calculando en GEE, puede tardar unos segundos)")
@@ -630,9 +653,14 @@ class VentanaPrincipal(QMainWindow):
         if self._preview_pendiente:
             return
         self._ultimo_resultado = resultado
-        nota = "" if resultado.estirado else ("rango manual" if self._override_vis
-                                              else "rango no estimado")
-        leyenda = {**vis_para_leyenda(resultado.vis), "nota": nota}
+        if resultado.estirado:
+            nota, aviso = "colores ajustados a los percentiles 2–98 de la zona", False
+        elif self._override_vis:
+            nota, aviso = "rango manual", False
+        else:
+            nota, aviso = "rango fijo: no se pudo ajustar a la zona", True
+        leyenda = {**vis_para_leyenda(resultado.vis), "titulo": self._banda_preview() or "",
+                   "nota": nota, "nota_aviso": aviso}
         self._mapa.cargar_preview(resultado.url, leyenda)
         for sp, clave in ((self.spin_min, "min"), (self.spin_max, "max")):
             sp.blockSignals(True)
@@ -641,9 +669,25 @@ class VentanaPrincipal(QMainWindow):
         self.lbl_preview.setText("Preview cargado ✓ — el índice se pintó sobre el mapa.")
 
     def _on_preview_error(self, tipo: str, mensaje: str) -> None:
+        """Lanzamiento del botón: diálogo. Auto-preview (debounce): sin modal, que no
+        interrumpa mientras se completa el formulario; motivo en el label (completo en el
+        tooltip) y en la barra de estado."""
         self._preview_resuelto = True
-        self.lbl_preview.setText(f"Error al generar el preview ({tipo}) — ver detalle.")
-        QMessageBox.critical(self, f"Error al generar el preview ({tipo})", mensaje)
+        titulo = _titulo_error("Error al generar el preview", tipo)
+        if self._preview_interactivo:
+            self.lbl_preview.setText(f"{titulo} — ver detalle.")
+            self.lbl_preview.setToolTip("")
+            QMessageBox.critical(self, titulo, mensaje)
+            return
+        primera = mensaje.strip().splitlines()[0] if mensaje.strip() else ""
+        corto = primera if len(primera) <= 160 else primera[:157] + "…"
+        self.lbl_preview.setText(f"Preview no generado — {corto}" if corto else f"Preview no generado ({titulo}).")
+        self.lbl_preview.setToolTip(mensaje)
+        self.statusBar().showMessage(f"Preview no generado: {corto or titulo}", 10000)
+
+    def _on_opacidad(self, valor: int) -> None:
+        self.lbl_opacidad.setText(f"Opacidad {valor} %")
+        self._mapa.set_opacidad(valor)
 
     def _on_preview_fin(self) -> None:
         self._preview_en_curso = False
@@ -652,8 +696,12 @@ class VentanaPrincipal(QMainWindow):
         if not self._preview_resuelto:   # disparo automático sin sesión GEE (B2): sin OAuth
             self.lbl_preview.setText("Preview no generado: sin sesión GEE (usá «Refrescar preview»).")
         if self._preview_pendiente:
+            interactivo, self._pendiente_interactivo = self._pendiente_interactivo, False
             self._preview_pendiente = False
-            self._debounce_preview.start()
+            if interactivo:
+                self._lanzar_preview(interactivo=True)
+            else:
+                self._debounce_preview.start()
 
     def closeEvent(self, event) -> None:
         # Solo corta el polling local: los tasks siguen en GEE y se retoman al reabrir.
