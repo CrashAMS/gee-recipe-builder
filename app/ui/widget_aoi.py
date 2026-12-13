@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QComboBox, QStackedWidget,
     QLineEdit, QPushButton, QDoubleSpinBox, QFileDialog, QLabel, QSizePolicy,
 )
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 
 
 class SelectorAOI(QWidget):
@@ -18,6 +18,7 @@ class SelectorAOI(QWidget):
         self._geom_dibujada: dict | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
         self.tipo = QComboBox()
         self.tipo.addItems([
             "Shapefile (.shp/.zip)", "GeoJSON (.geojson)", "Bounding box",
@@ -92,6 +93,8 @@ class SelectorAOI(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         self._lbl_dibujado = QLabel("Ningún polígono dibujado todavía — usá el mapa.")
         self._lbl_dibujado.setWordWrap(True)
+        self._lbl_dibujado.setProperty("rol", "ayuda")
+        self._lbl_dibujado.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         v.addWidget(self._lbl_dibujado)
         return w
 

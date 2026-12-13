@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.gee.exportador import ConfigExport, DestinoExport
+from app.ui import tema
 
 
 class DialogoExportDrive(QDialog):
@@ -29,25 +30,30 @@ class DialogoExportDrive(QDialog):
         # --- Form ---
         self._combo_destino = QComboBox()
         self._combo_destino.addItem("Google Drive", DestinoExport.DRIVE)
-        self._combo_destino.addItem("Cloud Storage (requiere bucket + billing)",
+        self._combo_destino.addItem("Cloud Storage (requiere bucket y facturación)",
                                     DestinoExport.CLOUD_STORAGE)
         self._input_nombre = QLineEdit(sugerencia_nombre)
         self._input_carpeta = QLineEdit("GEE_exports")  # folder plano en raíz Drive
         self._input_carpeta.setToolTip(
             "Carpeta en la raíz de TU Drive (la misma cuenta con la que te "
             "autenticaste en GEE). Si no existe, GEE la crea. Sin subcarpetas.\n"
-            "Para Cloud Storage: nombre del bucket (requiere billing habilitado).")
+            "Para Cloud Storage: nombre del bucket (requiere facturación habilitada).")
 
         form = QFormLayout()
-        form.addRow("Destino:", self._combo_destino)
-        form.addRow("Nombre del archivo:", self._input_nombre)
-        form.addRow("Carpeta / bucket:", self._input_carpeta)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(10)
+        form.addRow("Destino", self._combo_destino)
+        form.addRow("Nombre del archivo", self._input_nombre)
+        form.addRow("Carpeta o bucket", self._input_carpeta)
 
         self._label_estado = QLabel("Listo para exportar.")
         self._label_estado.setWordWrap(True)
+        self._label_estado.setProperty("estado", "ok")
 
         # --- Botones (sin "Cancelar": cancelar server-side es solo del panel) ---
         self._btn_exportar = QPushButton("Exportar")
+        self._btn_exportar.setProperty("variant", "primario")
+        self._btn_exportar.setProperty("tamano", "normal")
         self._btn_cerrar = QPushButton("Cerrar")
         self._btn_exportar.clicked.connect(self._on_exportar)
         self._btn_cerrar.clicked.connect(self.close)
@@ -57,6 +63,8 @@ class DialogoExportDrive(QDialog):
         fila_btns.addWidget(self._btn_cerrar)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(12)
         layout.addLayout(form)
         layout.addWidget(self._label_estado)
         layout.addLayout(fila_btns)
@@ -79,6 +87,7 @@ class DialogoExportDrive(QDialog):
         )
         self._btn_exportar.setEnabled(False)
         self._label_estado.setText("Lanzando export… (podés cerrar este diálogo)")
+        tema.marcar(self._label_estado, "estado", "trabajando")
         self._clave = uuid.uuid4().hex   # fijada antes: el gestor puede emitir enseguida
         self._gestor.lanzar(self._image, cfg, clave=self._clave)
 
@@ -86,10 +95,13 @@ class DialogoExportDrive(QDialog):
         if clave != self._clave:
             return
         self._label_estado.setText(
-            f"Lanzado (task {task_id}). Seguilo en el panel de exports; ya podés cerrar.")
+            f"Export lanzado en Earth Engine (tarea {task_id}). Seguilo en el panel Exports; "
+            "ya podés cerrar este diálogo.")
+        tema.marcar(self._label_estado, "estado", "ok")
 
     def _on_fallo(self, clave: str, mensaje: str) -> None:
         if clave != self._clave:
             return
-        self._label_estado.setText(f"❌ {mensaje}")
+        self._label_estado.setText(f"No se pudo lanzar el export: {mensaje}")
+        tema.marcar(self._label_estado, "estado", "error")
         self._btn_exportar.setEnabled(True)

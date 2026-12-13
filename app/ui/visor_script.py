@@ -1,35 +1,60 @@
-"""Visor del script generado con toggle JS/Python, monoespaciado y solo-lectura."""
+"""Visor del script generado con toggle JS/Python, monoespaciado, resaltado y solo-lectura."""
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit, QRadioButton, QPushButton,
+    QFrame, QVBoxLayout, QHBoxLayout, QPlainTextEdit, QPushButton, QButtonGroup, QLabel,
 )
-from PySide6.QtGui import QFont, QGuiApplication
-from PySide6.QtCore import Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Signal, QTimer
+
+from app.ui import tema
+from app.ui.resaltador import ResaltadorScript
 
 
-class VisorScript(QWidget):
+class VisorScript(QFrame):
     dialecto_cambiado = Signal()  # emitida al togglear JS/Python
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self.setObjectName("panelVisor")
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 14)
+        layout.setSpacing(10)
+
         fila = QHBoxLayout()
-        self.rb_js = QRadioButton("JavaScript")
-        self.rb_py = QRadioButton("Python")
+        fila.setSpacing(0)
+        titulo = QLabel("Script generado")
+        titulo.setObjectName("tituloSeccion")
+        fila.addWidget(titulo)
+        fila.addSpacing(14)
+        # Control segmentado (F4): dos botones checkables exclusivos. Conservan los
+        # nombres `rb_js`/`rb_py` y la API de checkable (setChecked/isChecked/toggled)
+        # que usaban los QRadioButton anteriores.
+        self.rb_js = QPushButton("JavaScript")
+        self.rb_py = QPushButton("Python")
+        self._grupo = QButtonGroup(self)
+        self._grupo.setExclusive(True)
+        for boton, posicion in ((self.rb_js, "izq"), (self.rb_py, "der")):
+            boton.setCheckable(True)
+            boton.setProperty("variant", "segmento")
+            boton.setProperty("posicion", posicion)
+            self._grupo.addButton(boton)
+            fila.addWidget(boton)
         self.rb_js.setChecked(True)
         self.rb_js.toggled.connect(lambda _=False: self.dialecto_cambiado.emit())
-        fila.addWidget(self.rb_js)
-        fila.addWidget(self.rb_py)
         fila.addStretch()
         self.btn_copiar = QPushButton("Copiar")
+        self.btn_copiar.setToolTip("Copia el script al portapapeles")
         self.btn_copiar.clicked.connect(self._copiar)
         fila.addWidget(self.btn_copiar)
         layout.addLayout(fila)
+
         self.texto = QPlainTextEdit()
+        self.texto.setObjectName("codigo")
         self.texto.setReadOnly(True)
-        self.texto.setFont(QFont("Consolas", 10))
+        self.texto.setFont(tema.fuente_mono(10))
         self.texto.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self._resaltador = ResaltadorScript(self.texto.document())
         layout.addWidget(self.texto)
 
     def dialecto(self) -> str:
@@ -40,3 +65,5 @@ class VisorScript(QWidget):
 
     def _copiar(self) -> None:
         QGuiApplication.clipboard().setText(self.texto.toPlainText())
+        self.btn_copiar.setText("Copiado ✓")
+        QTimer.singleShot(1500, self.btn_copiar, lambda: self.btn_copiar.setText("Copiar"))

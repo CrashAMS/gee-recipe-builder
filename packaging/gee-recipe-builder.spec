@@ -27,6 +27,8 @@ CON_CONSOLA = os.environ.get("GRB_CONSOLE") == "1"
 datas = [
     (str(RAIZ / "app" / "dominio" / "catalogo" / "vendor"), "app/dominio/catalogo/vendor"),
     (str(RAIZ / "app" / "mapa" / "assets"), "app/mapa/assets"),
+    # Ícono de ventana: app/ui/tema.py lo busca junto a su propio módulo.
+    (str(RAIZ / "packaging" / "icon.ico"), "app/ui"),
 ]
 
 # Catálogos JSON que eemont/ee_extra leen en runtime desde su propio paquete,

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.dominio.serie_csv import FilaSerie, encabezado_serie, escribir_csv, filas_a_csv
+from app.ui import tema
 
 try:  # QtCharts viene en PySide6-Addons; un build sin el módulo usa la tabla
     from PySide6.QtCharts import (
@@ -59,6 +60,8 @@ class DialogoSerie(QDialog):
 
         self.btn_cancelar = QPushButton("Cancelar")
         self.btn_exportar = QPushButton("Exportar CSV…")
+        self.btn_exportar.setProperty("variant", "primario")
+        self.btn_exportar.setProperty("tamano", "normal")
         self.btn_exportar.setEnabled(False)
         self.btn_cerrar = QPushButton("Cerrar")
         self.btn_cancelar.clicked.connect(self._on_cancelar)
@@ -71,6 +74,8 @@ class DialogoSerie(QDialog):
         botones.addWidget(self.btn_cerrar)
 
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
         lay.addWidget(self.lbl_estado)
         lay.addWidget(self.barra)
         lay.addWidget(vista, 1)
@@ -79,7 +84,7 @@ class DialogoSerie(QDialog):
     # ---- vista ----
     def _armar_grafico(self) -> None:
         self.chart = QChart()
-        self.chart.setTitle("Media sobre el AOI por período")
+        self.chart.setTitle("Media sobre la zona por período")
         self.eje_x = QBarCategoryAxis()       # categorías = periodo_inicio (robusto en offscreen)
         self.eje_x.setTitleText("Inicio del período")
         self.eje_y = QValueAxis()
@@ -95,6 +100,7 @@ class DialogoSerie(QDialog):
             s.attachAxis(self.eje_y)
             self.series[ind] = s
         self.vista_grafico = QChartView(self.chart)
+        tema.tematizar_grafico(self.chart, self.vista_grafico)   # colores del tema oscuro
         self._y_min: float | None = None
         self._y_max: float | None = None
 
@@ -137,7 +143,10 @@ class DialogoSerie(QDialog):
         self.lbl_estado.setText(f"Cancelada: {len(filas)} de {self.total} períodos calculados.")
 
     def on_error(self, tipo: str, mensaje: str) -> None:
-        self.lbl_estado.setText(f"Error ({tipo}) tras {len(self.filas)} períodos: {mensaje}")
+        # `tipo` es el nombre interno del error: no se muestra (el mensaje ya lo explica).
+        self.lbl_estado.setText(
+            f"La serie se cortó tras {len(self.filas)} de {self.total} períodos: {mensaje}")
+        tema.marcar(self.lbl_estado, "estado", "error")
 
     def on_finalizado(self) -> None:
         self._en_curso = False
