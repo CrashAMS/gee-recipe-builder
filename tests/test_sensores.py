@@ -68,3 +68,39 @@ def test_funciones_publicas_coinciden_con_perfiles():
         assert catalogo.escala_nativa(cid) == p.escala_nativa_m
         assert catalogo.rango_fechas(cid) == (p.fecha_inicio, p.fecha_fin)
         assert catalogo.propiedad_nubes(cid) == p.prop_nubes
+
+
+def test_sensores_que_cubren_nbr_2015_sin_s2_ni_tier2():
+    from app.dominio.catalogo import sensores_para_indices, sensores_que_cubren, nombre_corto
+    perfiles = sensores_para_indices(["NBR"])
+    ids = [p.collection_id for p in sensores_que_cubren(perfiles, [("2015-01-01", "2015-12-31")])]
+    assert "COPERNICUS/S2_SR_HARMONIZED" not in ids
+    assert "LANDSAT/LC08/C02/T1_L2" in ids and not any("T2" in i for i in ids)
+    assert ids[0].startswith("LANDSAT/LC08")                   # orden de ordenar_para_ui
+    assert nombre_corto(PERFILES["LANDSAT/LC08/C02/T1_L2"]) == "Landsat 8"
+
+
+def test_sensores_que_cubren_exige_todos_los_periodos():
+    from app.dominio.catalogo import sensores_para_indices, sensores_que_cubren
+    perfiles = sensores_para_indices(["NBR"])
+    ids = [p.collection_id for p in sensores_que_cubren(
+        perfiles, [("2015-01-01", "2015-12-31"), ("2020-01-01", "2020-12-31")])]
+    assert "LANDSAT/LC08/C02/T1_L2" in ids and "LANDSAT/LE07/C02/T1_L2" in ids
+
+
+def test_descripcion_sensor_explica_sr_toa_y_harmonizado():
+    from app.dominio.catalogo import descripcion_sensor
+    d = descripcion_sensor(PERFILES["COPERNICUS/S2_SR_HARMONIZED"])
+    assert "SR = reflectancia de superficie" in d and "28/03/2017" in d and "Harmonizado" in d
+    assert "TOA = sin corrección atmosférica" in descripcion_sensor(PERFILES["COPERNICUS/S2"])
+    assert "Tier 2" in descripcion_sensor(PERFILES["LANDSAT/LC08/C02/T2_L2"])
+
+
+def test_sensores_que_cubren_sugiere_sr_antes_que_toa():
+    """Para índices conviene SR: en 2016, S2 TOA cubre pero va después de Landsat 8 SR."""
+    from app.dominio import catalogo
+    cubren = catalogo.sensores_que_cubren(catalogo.sensores_ofrecidos(["NBR"]),
+                                          [("2016-01-01", "2016-03-01")])
+    ids = [p.collection_id for p in cubren]
+    assert ids[0] == "LANDSAT/LC08/C02/T1_L2"
+    assert ids.index("COPERNICUS/S2_HARMONIZED") > ids.index("LANDSAT/LE07/C02/T1_L2")

@@ -110,6 +110,8 @@ class PanelFormulario(QWidget):
         # Se invalida al cambiar el AOI; receta_actual() deja de leer disco en cada llamada.
         self._cache_geometria: tuple[tuple, dict | None, str | None] | None = None
         self._cargando = False                   # True durante cargar_receta (el AOI se evalúa al final)
+        self._fechas_editadas = False            # True si el usuario tocó alguna fecha (o cargó una receta; no cuenta código)
+        self._sugeridos: list = []               # sensores que sí cubren las fechas (para el botón "Usar ...")
         # Fuente de datos: espectral (índices + sensor) o elevación (derivados + DEM). Al cambiar de
         # modo se guarda/restaura lo del modo que se deja, para no perder la selección.
         self._fuente = elev.FUENTE_ESPECTRAL
@@ -183,6 +185,10 @@ class PanelFormulario(QWidget):
         f_sen = _form_layout(cuerpo)
         self.combo_sensor = QComboBox()
         f_sen.addRow("Sensor", self.combo_sensor)
+        self.lbl_desc_sensor = QLabel()
+        self.lbl_desc_sensor.setWordWrap(True)
+        self.lbl_desc_sensor.setProperty("rol", "descripcion")
+        f_sen.addRow(self.lbl_desc_sensor)
         self.lbl_aviso_sensor = QLabel()
         self.lbl_aviso_sensor.setWordWrap(True)
         self.lbl_aviso_sensor.setProperty("rol", "ayuda")
@@ -207,6 +213,7 @@ class PanelFormulario(QWidget):
         self.fecha_fin = QDateEdit(QDate.currentDate())
         for de in (self.fecha_inicio, self.fecha_fin):
             de.setCalendarPopup(True)
+            de.setKeyboardTracking(False)     # valida al terminar de escribir, no en cada tecla
             de.setDisplayFormat("yyyy-MM-dd")
         self.chk_mascara = QCheckBox("Aplicar máscara de nubes")
         self.chk_mascara.setChecked(True)
@@ -262,6 +269,7 @@ class PanelFormulario(QWidget):
         self.fecha_fin_2 = QDateEdit(QDate.currentDate())
         for de in (self.fecha_inicio_2, self.fecha_fin_2):
             de.setCalendarPopup(True)
+            de.setKeyboardTracking(False)
             de.setDisplayFormat("yyyy-MM-dd")
         self.lbl_desde = QLabel("Desde")
         self.lbl_hasta = QLabel("Hasta")
@@ -277,6 +285,15 @@ class PanelFormulario(QWidget):
         self.lbl_fechas.setProperty("nivel", "alerta")
         f_r.addRow(self.lbl_fechas)
         f_r.setRowVisible(self.lbl_fechas, False)
+        self.btn_usar_sugerido = QPushButton()
+        self.btn_usar_sugerido.clicked.connect(self._usar_sensor_sugerido)
+        f_r.addRow(self.btn_usar_sugerido)
+        f_r.setRowVisible(self.btn_usar_sugerido, False)
+        self.lbl_info_fechas = QLabel()
+        self.lbl_info_fechas.setWordWrap(True)
+        self.lbl_info_fechas.setProperty("rol", "ayuda")
+        f_r.addRow(self.lbl_info_fechas)
+        f_r.setRowVisible(self.lbl_info_fechas, False)
         f_r.addRow(self.chk_mascara)
         f_r.addRow(fila_nubes)
         f_r.addRow(self.lbl_conteo)
@@ -316,6 +333,8 @@ class PanelFormulario(QWidget):
         self.chk_mascara.clicked.connect(self._on_mascara_clic)
         self.lista_indices.itemChanged.connect(self._on_item_lista)
         self.spin_escala.valueChanged.connect(self._on_escala_editada)
+        for de in (self.fecha_inicio, self.fecha_fin, self.fecha_inicio_2, self.fecha_fin_2):
+            de.dateChanged.connect(self._on_fecha_usuario)
         self.fecha_inicio.dateChanged.connect(self._aplicar_limites_fechas)
         self.fecha_fin.dateChanged.connect(self._aplicar_limites_fechas)
         self.fecha_inicio_2.dateChanged.connect(self._aplicar_limites_fechas)
@@ -673,6 +692,7 @@ class PanelFormulario(QWidget):
         if sen is None:
             return
         if self._es_elev():             # `sen` es un Dem: sin máscara, nubes ni fechas
+            self._f_sen.setRowVisible(self.lbl_desc_sensor, False)
             self._dem_id = sen.id
             self._escala_por_defecto(sen.escala_m)
             self.cambiado.emit()
@@ -697,6 +717,8 @@ class PanelFormulario(QWidget):
                 f"El sensor {sen.display_name} no informa % de nubes por escena.")
         else:
             self.chk_nubes.setToolTip(_TIP_NUBES)
+        self.lbl_desc_sensor.setText(catalogo.descripcion_sensor(sen))
+        self._f_sen.setRowVisible(self.lbl_desc_sensor, True)
         nativa = catalogo.escala_nativa(sen.collection_id)
         if nativa is not None:
             self._escala_por_defecto(nativa)
@@ -730,26 +752,62 @@ class PanelFormulario(QWidget):
         if comparar and self._prod_previo is not Producto.COMPARACION and not self._cargando:
             self._fechas_por_defecto_comparacion()
         self._prod_previo = prod
+        if not comparar:
+            self._mostrar_info_fechas("")
         self.lbl_desde.setText("Antes: desde" if comparar else "Desde")
         self.lbl_hasta.setText("Antes: hasta" if comparar else "Hasta")
         for w in (self.fecha_inicio_2, self.fecha_fin_2):
             self._form_resto.setRowVisible(w, comparar)
         self._aplicar_limites_fechas()
 
+    def _poner_fechas(self, pares) -> None:
+        """Set programático de fechas (sin señales: ni `cambiado` ni marca de "editada")."""
+        for de, d in pares:
+            de.blockSignals(True)
+            de.setDate(d)
+            de.blockSignals(False)
+
     def _fechas_por_defecto_comparacion(self) -> None:
-        """Al activar Comparación: después = el período actual; antes = mismo largo, un año antes
-        (si así se superpondrían, termina justo cuando empieza el después)."""
+        """Al activar Comparación. Sin fechas editadas: después = el período actual; antes = mismo
+        largo, un año antes. Con fechas editadas: 'antes' queda como lo puso el usuario y 'después'
+        arranca donde termina 'antes' (mismo largo, hasta hoy como máximo); solo si no hay lugar se
+        corre 'antes'. Siempre avisa qué completó (línea informativa)."""
         ini, fin = self.fecha_inicio.date(), self.fecha_fin.date()
         largo = ini.daysTo(fin)
+        if self._fechas_editadas:
+            d_fin = min(fin.addDays(largo), QDate.currentDate())
+            if d_fin > fin:
+                self._poner_fechas(((self.fecha_inicio_2, fin), (self.fecha_fin_2, d_fin)))
+                self._mostrar_info_fechas(
+                    f"Completé el período 'después' con {fin.toString('yyyy-MM-dd')} → "
+                    f"{d_fin.toString('yyyy-MM-dd')}. Revisalo.")
+                return
         ant_fin = fin.addYears(-1)
         if ant_fin > ini:
             ant_fin = ini
         ant_ini = ant_fin.addDays(-largo)
-        for de, d in ((self.fecha_inicio_2, ini), (self.fecha_fin_2, fin),
-                      (self.fecha_inicio, ant_ini), (self.fecha_fin, ant_fin)):
-            de.blockSignals(True)
-            de.setDate(d)
-            de.blockSignals(False)
+        self._poner_fechas(((self.fecha_inicio_2, ini), (self.fecha_fin_2, fin),
+                            (self.fecha_inicio, ant_ini), (self.fecha_fin, ant_fin)))
+        f = "yyyy-MM-dd"
+        if self._fechas_editadas:
+            self._mostrar_info_fechas(
+                f"Corrí 'antes' a {ant_ini.toString(f)} → {ant_fin.toString(f)} para dejar lugar a "
+                f"'después' ({ini.toString(f)} → {fin.toString(f)}). Revisalo.")
+        else:
+            self._mostrar_info_fechas(
+                f"Completé el período 'después' con {ini.toString(f)} → {fin.toString(f)}. Revisalo.")
+
+    def _mostrar_info_fechas(self, texto: str) -> None:
+        self.lbl_info_fechas.setText(texto)
+        self._form_resto.setRowVisible(self.lbl_info_fechas, bool(texto))
+
+    def _on_fecha_usuario(self) -> None:
+        """El usuario cambió una fecha (los set programáticos van con señales bloqueadas o con
+        `_cargando`): deja de ser "por defecto" y se borra el aviso de fechas completadas."""
+        if self._cargando:
+            return
+        self._fechas_editadas = True
+        self._mostrar_info_fechas("")
 
     def _leer_features(self) -> dict | None:
         """FeatureCollection del AOI si es un archivo (shapefile/GeoJSON) con ≥1 feature; si no, None."""
@@ -802,39 +860,64 @@ class PanelFormulario(QWidget):
         self._escala_manual = True
 
     def _mensaje_fechas(self) -> str | None:
-        """Motivo por el que las fechas no sirven (Desde ≥ Hasta, o fuera de lo que tiene el
+        return self._diagnostico_fechas()[0]
+
+    def _diagnostico_fechas(self) -> tuple[str | None, list]:
+        """(motivo, sensores sugeridos). Motivo por el que las fechas no sirven (Desde ≥ Hasta, o fuera de lo que tiene el
         sensor), o None. La app NO corrige las fechas: el usuario ve el problema y lo arregla.
         filterDate excluye la fecha final: Desde == Hasta daría 0 imágenes."""
         if self._es_elev():
-            return None
+            return None, []
         comparar = self.producto_actual() is Producto.COMPARACION
         ini, fin = self.fecha_inicio.date(), self.fecha_fin.date()
         if ini >= fin:
             return ("Antes: la fecha Desde tiene que ser anterior a Hasta" if comparar
-                    else "La fecha Desde tiene que ser anterior a Hasta")
+                    else "La fecha Desde tiene que ser anterior a Hasta"), []
         if comparar:
             ini2, fin2 = self.fecha_inicio_2.date(), self.fecha_fin_2.date()
             if ini2 >= fin2:
-                return "Después: la fecha Desde tiene que ser anterior a Hasta"
+                return "Después: la fecha Desde tiene que ser anterior a Hasta", []
             if fin > ini2:
                 f = "yyyy-MM-dd"
                 return (f"Los períodos antes y después se superponen: 'antes' termina el {fin.toString(f)} "
                         f"y 'después' empieza el {ini2.toString(f)}. 'Antes' tiene que terminar a más "
-                        "tardar cuando empieza 'después'.")
+                        "tardar cuando empieza 'después'."), []
         sen = self._sensor_actual()
         if sen is None or not hasattr(sen, "collection_id"):
-            return None
+            return None, []
         ini_s, fin_s = catalogo.rango_fechas(sen.collection_id)
         qmin = QDate.fromString(ini_s, "yyyy-MM-dd") if ini_s else None
         qmax = QDate.fromString(fin_s, "yyyy-MM-dd") if fin_s else QDate.currentDate()
         pares = [(ini, fin)] + ([(ini2, fin2)] if comparar else [])
         for a, b in pares:
             if qmin is not None and (a < qmin or b < qmin):
-                return f"{sen.display_name} tiene datos desde {ini_s}"
+                return self._texto_antes_del_sensor(sen, ini_s, pares)
             if b > qmax:
                 hasta = fin_s or qmax.toString("yyyy-MM-dd")
-                return f"{sen.display_name} tiene datos hasta {hasta}"
-        return None
+                return f"{sen.display_name} tiene datos hasta {hasta}", []
+        return None, []
+
+    def _texto_antes_del_sensor(self, sen, ini_s: str, pares) -> tuple[str, list]:
+        """Fechas anteriores al primer dato del sensor: dice desde cuándo hay datos y qué otros
+        sensores (con las bandas de los índices elegidos) sí cubren esas fechas."""
+        f = "yyyy-MM-dd"
+        periodos = [(a.toString(f), b.toString(f)) for a, b in pares]
+        anios = sorted({int(x[:4]) for p in periodos for x in p})
+        de_anios = str(anios[0]) if len(anios) == 1 else f"{anios[0]} a {anios[-1]}"
+        indices = ", ".join(self.indices_seleccionados())
+        base = (f"{catalogo.nombre_corto(sen)} empieza el {ini_s[8:10]}/{ini_s[5:7]}/{ini_s[:4]} "
+                f"y tus fechas son de {de_anios}.")
+        sugeridos, vistos = [], set()
+        for p in catalogo.sensores_que_cubren(catalogo.sensores_ofrecidos(self.indices_seleccionados()),
+                                              periodos):
+            n = catalogo.nombre_corto(p)
+            if p.collection_id != sen.collection_id and n not in vistos:
+                vistos.add(n)
+                sugeridos.append(p)
+        if not sugeridos:
+            return f"{base} Ningún sensor con las bandas de {indices} tiene datos para esas fechas.", []
+        lista = ", ".join(f"{catalogo.nombre_corto(p)} (desde {p.fecha_inicio[:4]})" for p in sugeridos[:3])
+        return f"{base} Para esas fechas, con {indices}, sirven: {lista}.", sugeridos
 
     def motivo_bloqueo(self) -> str | None:
         """Por qué no se puede ejecutar aunque falte o no la zona: sin índice o fechas inválidas."""
@@ -845,9 +928,27 @@ class PanelFormulario(QWidget):
     def _aplicar_limites_fechas(self) -> None:
         """Muestra junto a las fechas el motivo de invalidez (ver `_mensaje_fechas`); no corrige
         ni recorta nada. No emite `cambiado`."""
-        msg = self._mensaje_fechas()
+        msg, self._sugeridos = self._diagnostico_fechas()
         self.lbl_fechas.setText(msg or "")
         self._form_resto.setRowVisible(self.lbl_fechas, bool(msg))
+        if self._sugeridos:
+            self.btn_usar_sugerido.setText(f"Usar {catalogo.nombre_corto(self._sugeridos[0])}")
+        self._form_resto.setRowVisible(self.btn_usar_sugerido, bool(self._sugeridos))
+
+    def _usar_sensor_sugerido(self) -> None:
+        """Cambia el combo al primer sensor que cubre las fechas y avisa por qué."""
+        if not self._sugeridos:
+            return
+        previo = self._sensor_actual()
+        destino = self._sugeridos[0]
+        idx = next((i for i in range(self.combo_sensor.count())
+                    if getattr(self.combo_sensor.itemData(i), "collection_id", None) == destino.collection_id), -1)
+        if idx < 0:
+            return
+        self.combo_sensor.setCurrentIndex(idx)      # dispara _on_sensor
+        self._mostrar_aviso_sensor(
+            f"Cambié a {catalogo.nombre_corto(destino)} porque {catalogo.nombre_corto(previo)} "
+            "no tiene datos en esas fechas.")
 
     def actualizar_estimacion(self, receta: Receta | None) -> None:
         """Aviso vivo de tamaño bajo la escala (solo producto Imagen). La propiedad
@@ -989,6 +1090,8 @@ class PanelFormulario(QWidget):
         idx_prod = self.combo_producto.findData(r.producto)
         self.blockSignals(True)      # _on_principal/_on_sensor/params emiten adentro
         self._cargando = True        # el AOI se evalúa una vez, al final (set_descriptor limpia antes)
+        self._fechas_editadas = True     # las fechas de una receta guardada también las eligió el usuario
+        self._mostrar_info_fechas("")
         try:
             self._sel = list(r.indices)               # ya validados: todos comparten sensor con r.sensor
             self._on_principal()                      # repuebla lista, chips, sensores y params

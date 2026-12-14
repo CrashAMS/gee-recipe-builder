@@ -74,8 +74,8 @@ def test_fecha_fuera_del_rango_del_sensor_se_avisa_sin_recortar(ventana):
     f.fecha_fin.setDate(QDate(2018, 1, 1))
     assert f.fecha_inicio.date() == QDate(2016, 1, 1)
     assert f.receta_actual() is None
-    assert f.ultimo_error().endswith("tiene datos desde 2017-03-28")
-    assert "tiene datos desde 2017-03-28" in f.lbl_fechas.text()
+    assert "empieza el 28/03/2017" in f.ultimo_error()
+    assert "empieza el 28/03/2017" in f.lbl_fechas.text()
     assert not ventana.btn_ejecutar.isEnabled()
 
 

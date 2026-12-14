@@ -64,7 +64,7 @@ def test_fechas_antes_del_inicio_del_sensor_se_avisan_sin_recortar(ventana):
     _elegir_sensor(f, "COPERNICUS/S2_SR_HARMONIZED")
     f.fecha_inicio.setDate(QDate(2016, 1, 1))
     assert f.fecha_inicio.date() == QDate(2016, 1, 1)
-    assert "tiene datos desde 2017-03-28" in f.lbl_fechas.text()
+    assert "empieza el 28/03/2017" in f.lbl_fechas.text()
 
 
 def test_fin_antes_de_inicio_no_se_corrige(ventana):
