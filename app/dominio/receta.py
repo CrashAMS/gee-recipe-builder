@@ -27,10 +27,18 @@ class Producto(str, Enum):
     IMAGEN = "imagen"                      # GeoTIFF (una banda por índice)
     SERIE_TEMPORAL = "serie_temporal"      # serie por período (F8)
     TABLA_POLIGONOS = "tabla_poligonos"    # estadística por polígono (F9)
+    COMPARACION = "comparacion"            # antes / después: 3 bandas por índice (X_antes, X_despues, dX)
 
 
 # Períodos de agregación de la serie temporal (solo con producto == serie_temporal).
 PERIODOS: tuple[str, ...] = ("mensual", "16_dias", "anual")
+
+
+def bandas_comparacion(indices) -> list[str]:
+    """Bandas de salida del producto comparación, por índice X y en este orden:
+    `X_antes`, `X_despues`, `dX` (la regla de la resta está en
+    `catalogo.indices.resta_antes_menos_despues`)."""
+    return [b for i in indices for b in (f"{i}_antes", f"{i}_despues", f"d{i}")]
 
 
 def nombre_bandas(indices) -> str:
@@ -73,6 +81,10 @@ class Receta:
     features: dict | None = None
     # "espectral" (default, recetas viejas) | "elevacion": sensor = id de DEM, indices = derivados.
     fuente: str = _elev.FUENTE_ESPECTRAL
+    # Período "después" del producto comparación (fecha_inicio/fecha_fin = período "antes").
+    # Obligatorios con producto == comparacion; None en cualquier otro caso.
+    fecha_inicio_2: str | None = None
+    fecha_fin_2: str | None = None
 
     def __post_init__(self):
         """Coacciona `composicion`/`salida`/`producto` a sus enums si llegan como str
@@ -108,6 +120,9 @@ class Receta:
                     == Producto.SERIE_TEMPORAL.value:
                 raise ValueError(
                     "La elevación no admite serie temporal: elegí imagen o tabla por polígono.")
+            if str(getattr(self.producto, "value", self.producto)) == Producto.COMPARACION.value:
+                raise ValueError(
+                    "La elevación no admite comparación antes/después: elegí imagen o tabla por polígono.")
         # Fechas ISO 'YYYY-MM-DD' de ancho fijo: la comparación de strings coincide con la
         # cronológica. La UI ya impide el estado; esto cubre recetas armadas por código o
         # cargadas desde JSON. filterDate excluye la fecha final: Hasta == Desde da 0 escenas.
@@ -145,3 +160,29 @@ class Receta:
                 raise ValueError(
                     f"features solo aplica a la tabla por polígono; con producto "
                     f"'{self.producto.value}' debe ser None.")
+        self._validar_comparacion()
+
+    def _validar_comparacion(self) -> None:
+        """Períodos antes (fecha_inicio..fecha_fin) y después (fecha_inicio_2..fecha_fin_2): solo
+        con producto comparación, ambos válidos y sin superponerse (la fecha final no se incluye,
+        así que "antes" puede terminar el mismo día que empieza "después")."""
+        ini2, fin2 = self.fecha_inicio_2, self.fecha_fin_2
+        if self.producto is not Producto.COMPARACION:
+            if ini2 is not None or fin2 is not None:
+                raise ValueError(
+                    "fecha_inicio_2 y fecha_fin_2 solo aplican a la comparación antes/después; "
+                    f"con producto '{self.producto.value}' deben ser None.")
+            return
+        if not (isinstance(ini2, str) and ini2 and isinstance(fin2, str) and fin2):
+            raise ValueError(
+                "La comparación necesita los dos períodos: faltan las fechas del período 'después'.")
+        if _FECHAS_TOLERADAS.get():
+            return                       # el formulario muestra el error de fechas, no rechaza la receta
+        if fin2 <= ini2:
+            raise RangoFechasInvalido(
+                f"El período 'después' no es válido: 'Hasta' ({fin2}) tiene que ser al menos un día "
+                f"posterior a 'Desde' ({ini2}); la fecha final no se incluye en la búsqueda de imágenes.")
+        if self.fecha_fin > ini2:
+            raise ValueError(
+                f"Los períodos antes y después se superponen: 'antes' termina el {self.fecha_fin} y "
+                f"'después' empieza el {ini2}. 'Antes' tiene que terminar a más tardar cuando empieza 'después'.")

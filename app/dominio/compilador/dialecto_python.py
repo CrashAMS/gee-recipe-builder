@@ -17,7 +17,7 @@ def _params_kwargs(parametros: tuple[tuple[str, float], ...]) -> str:
 _RENDERIZA = frozenset({
     TipoPaso.FUENTE, TipoPaso.FILTRO_FECHAS, TipoPaso.FILTRO_NUBES, TipoPaso.MASCARA,
     TipoPaso.ESCALA, TipoPaso.INDICES, TipoPaso.REDUCTOR, TipoPaso.SALIDA, TipoPaso.SERIE,
-    TipoPaso.TABLA, TipoPaso.TERRENO})
+    TipoPaso.TABLA, TipoPaso.TERRENO, TipoPaso.DIFERENCIA})
 
 
 def _banda(bandas: tuple[str, ...]) -> str:
@@ -57,7 +57,9 @@ def _ver_mapa(banda: str) -> list[str]:
 def _cola_salida(plan: PlanCompilacion) -> list[str]:
     s = plan.paso(TipoPaso.SALIDA)
     banda = _banda(s.bandas)
-    ver = _ver_mapa(s.bandas[0])
+    dif = plan.paso(TipoPaso.DIFERENCIA)
+    primera = f"d{dif.indices[0]}" if dif else s.bandas[0]    # comparación: se muestra la diferencia
+    ver = _ver_mapa(primera)
     if s.tipo is DestinoSalida.DESCARGA:
         return ["# Salida: link de descarga directa (GeoTIFF, hasta ~32 MB); pegalo en el navegador.",
                 f"url = {banda}.getDownloadURL("
@@ -69,7 +71,7 @@ def _cola_salida(plan: PlanCompilacion) -> list[str]:
                 f"image={banda}, region=aoi, scale={s.escala_m}, description={s.descripcion!r})",
                 "task.start()", ""] + ver
     # Preview muestra solo el primer índice (F7 decide qué banda previsualizar).
-    return [f"# Salida: vista previa. {_banda(s.bandas[:1])}.getMapId(vis_params) -> tile URL", ""] + ver
+    return [f"# Salida: vista previa. {_banda((primera,))}.getMapId(vis_params) -> tile URL", ""] + ver
 
 
 def _serie(s: Serie) -> list[str]:
@@ -153,10 +155,66 @@ def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
     return segs
 
 
+def _segmentos_comparacion(plan: PlanCompilacion) -> list[Segmento]:
+    """Comparación antes/después: `armar_periodo(inicio, fin)` arma la imagen de un período
+    (fechas → nubes → máscara → escala → índices → composición) y se llama dos veces; después se
+    concatenan X_antes, X_despues y dX por índice."""
+    fuente = plan.paso(TipoPaso.FUENTE)
+    fechas = plan.paso(TipoPaso.FILTRO_FECHAS)
+    nubes = plan.paso(TipoPaso.FILTRO_NUBES)
+    mascara = plan.paso(TipoPaso.MASCARA)
+    indices = plan.paso(TipoPaso.INDICES)
+    dif = plan.paso(TipoPaso.DIFERENCIA)
+    segs: list[Segmento] = [((), _encabezado(plan))]
+    segs.append(((TipoPaso.FUENTE,),
+                 [f"# {_c.comentario_aoi(fuente.geometria)}",
+                  f"aoi = ee.Geometry({geojson_py(fuente.geometria)})",
+                  "# Colección de imágenes de la zona. Las fechas se filtran dentro de armar_periodo, una vez por período.",
+                  f"base = (ee.ImageCollection({fuente.coleccion!r})",
+                  "        .filterBounds(aoi))",
+                  "",
+                  f"# {_c.BLOQUES['periodo']}"]))
+    filtro = ["def armar_periodo(inicio, fin):",
+              "    col = base.filterDate(inicio, fin)  # para otro período, cambiá las fechas de las dos llamadas de más abajo"]
+    if nubes:
+        filtro.append(f"    col = col.filter(ee.Filter.lt({nubes.propiedad!r}, {nubes.umbral}))  # {_c.BLOQUES['nubes']}")
+    segs.append(((TipoPaso.FILTRO_FECHAS,) + ((TipoPaso.FILTRO_NUBES,) if nubes else ()), filtro))
+    tipos_me = ((TipoPaso.MASCARA,) if mascara else ()) + (TipoPaso.ESCALA,)
+    segs.append((tipos_me, [f"    # {_c.BLOQUES['mascara'] + ' ' if mascara else ''}{_c.BLOQUES['escala']}",
+                            "    col = col." + ("maskClouds()." if mascara else "") + "scaleAndOffset()"]))
+    nombres = ", ".join(repr(n) for n in indices.nombres)
+    segs.append(((TipoPaso.INDICES,),
+                 [f"    # {_c.BLOQUES['indices']}",
+                  f"    col = col.spectralIndices([{nombres}]{_params_kwargs(indices.parametros)})"]))
+    red = plan.paso(TipoPaso.REDUCTOR)
+    segs.append(((TipoPaso.REDUCTOR,),
+                 [f"    # {_c.BLOQUES['composicion']}",
+                  f"    return col.{reductor(red.composicion)}.clip(aoi)", "",
+                  f"# Período antes: {fechas.inicio} al {fechas.fin} (la fecha final no se incluye).",
+                  f"antes = armar_periodo({fechas.inicio!r}, {fechas.fin!r})",
+                  f"# Período después: {fechas.inicio_2} al {fechas.fin_2}.",
+                  f"despues = armar_periodo({fechas.inicio_2!r}, {fechas.fin_2!r})"]))
+    lineas = ["", f"# {_c.BLOQUES['diferencia']}"]
+    lineas += [f"# {_c.texto_diferencia(i, a)}" for i, a in zip(dif.indices, dif.antes_menos_despues)]
+    lineas.append("img = ee.Image.cat([")
+    for i, a in zip(dif.indices, dif.antes_menos_despues):
+        resta = (f"antes.select({i!r}).subtract(despues.select({i!r}))" if a
+                 else f"despues.select({i!r}).subtract(antes.select({i!r}))")
+        lineas += [f"    antes.select({i!r}).rename({i + '_antes'!r}),",
+                   f"    despues.select({i!r}).rename({i + '_despues'!r}),",
+                   f"    {resta}.rename({'d' + i!r}),"]
+    lineas.append("])")
+    segs.append(((TipoPaso.DIFERENCIA,), lineas))
+    segs.append(((TipoPaso.SALIDA,), _cola_salida(plan)))
+    return segs
+
+
 def segmentos(plan: PlanCompilacion) -> list[Segmento]:
     verificar_tipos(plan, _RENDERIZA)
     if plan.paso(TipoPaso.TERRENO):
         return _segmentos_elevacion(plan)
+    if plan.paso(TipoPaso.DIFERENCIA):
+        return _segmentos_comparacion(plan)
     fuente = plan.paso(TipoPaso.FUENTE)
     fechas = plan.paso(TipoPaso.FILTRO_FECHAS)
     nubes = plan.paso(TipoPaso.FILTRO_NUBES)

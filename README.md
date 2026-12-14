@@ -44,6 +44,9 @@ remote sensing.
 - **Three products** — a single composite image, a **time series** (mean over
   the area per period, with chart and CSV export), or a **per-polygon
   statistics table** (local CSV or Drive).
+- **Before / after comparison** — compare two periods (e.g. before and after a fire)
+  and get each index for both plus the difference (dNBR with the standard
+  burn convention), with a diverging palette centered on 0.
 - **Readable preview** — percentile-stretched palettes, a legend with the real
   value range, manual range and opacity controls, satellite basemap.
 - **No surprises before running** — live size estimate (pixels/MB, suggests
@@ -67,6 +70,7 @@ remote sensing.
 | Async export to Google Drive / Cloud Storage | ✅ Done |
 | Multi-index recipes, time series, per-polygon statistics | ✅ Done |
 | Elevation recipes (GLO-30 / SRTM, slope, aspect, hillshade) | ✅ Done (image and per-polygon table) |
+| Before / after comparison (two periods, per-index difference, diverging preview) | ✅ Done |
 | Dark theme, syntax-highlighted script viewer, map legend | ✅ Done |
 
 The core "intent → script" translation is covered by golden tests that require

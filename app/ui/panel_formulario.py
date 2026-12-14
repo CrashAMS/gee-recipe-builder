@@ -14,7 +14,7 @@ from app.dominio.catalogo import elevacion as elev
 from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
 from app.dominio.estimador import aviso_de_tamano
 from app.dominio.errores import FuenteAOIError
-from app.dominio.receta import PERIODOS, Composicion, Producto, Receta, Salida
+from app.dominio.receta import PERIODOS, Composicion, Producto, Receta, Salida, bandas_comparacion
 from app.ui import tema
 from app.ui.chips_indices import ChipsIndices
 from app.ui.widget_parametros import PanelParametros
@@ -33,7 +33,10 @@ PRODUCTOS = [  # (etiqueta, Producto)
     ("Imagen (GeoTIFF)", Producto.IMAGEN),
     ("Serie temporal", Producto.SERIE_TEMPORAL),
     ("Tabla por polígono", Producto.TABLA_POLIGONOS),
+    ("Comparación (antes / después)", Producto.COMPARACION),
 ]
+_TIP_COMPARACION = ("Compara dos períodos y calcula la diferencia de cada índice, "
+                    "por ejemplo antes y después de un incendio")
 _TIP_TABLA = "Media, mínimo, máximo, desvío y n de cada índice por polígono, conservando los atributos del archivo."
 _TIP_TABLA_NO = "Requiere un shapefile o GeoJSON con polígonos; no disponible con rectángulo ni dibujo"
 _ETIQUETAS_PERIODO = {"mensual": "Mensual", "16_dias": "16 días", "anual": "Anual"}
@@ -44,7 +47,7 @@ _DESC_ELEVACION = ("Pendiente, orientación y sombreado se calculan en Earth Eng
 _ROL_TEXTO_BASE = Qt.ItemDataRole.UserRole + 1   # texto del ítem sin el sufijo de "no disponible"
 _ROL_TIP_ESTANDAR = Qt.ItemDataRole.UserRole + 2    # "De uso frecuente" si el índice va con ★
 _SUFIJO_GRIS = " — no disponible con la selección"
-_ANCHO_ETIQUETAS = 88   # px; entra "Composición" con la fuente del tema
+_ANCHO_ETIQUETAS = 104   # px; entra "Después: hasta" (Comparación) con la fuente del tema
 
 
 def _tarjeta(numero: int, titulo: str) -> tuple[QFrame, QWidget]:
@@ -236,6 +239,8 @@ class PanelFormulario(QWidget):
         self.combo_producto = QComboBox()
         for etiqueta, producto in PRODUCTOS:
             self.combo_producto.addItem(etiqueta, producto)
+        self.combo_producto.setItemData(
+            self.combo_producto.findData(Producto.COMPARACION), _TIP_COMPARACION, Qt.ItemDataRole.ToolTipRole)
         self.combo_periodo = QComboBox()
         for p in PERIODOS:                     # única fuente de los valores de período
             self.combo_periodo.addItem(_ETIQUETAS_PERIODO.get(p, p), p)
@@ -252,8 +257,20 @@ class PanelFormulario(QWidget):
             "Qué se obtiene: una imagen, una serie en el tiempo o una tabla con una fila por polígono.")
         self.combo_salida.setToolTip(
             "Dónde va el resultado: descarga directa, Google Drive o vista previa en el mapa.")
-        f_r.addRow("Desde", self.fecha_inicio)
-        f_r.addRow("Hasta", self.fecha_fin)
+        # Período "después" (solo con Comparación); fecha_inicio/fecha_fin pasan a ser el "antes".
+        self.fecha_inicio_2 = QDateEdit(QDate.currentDate().addYears(-1))
+        self.fecha_fin_2 = QDateEdit(QDate.currentDate())
+        for de in (self.fecha_inicio_2, self.fecha_fin_2):
+            de.setCalendarPopup(True)
+            de.setDisplayFormat("yyyy-MM-dd")
+        self.lbl_desde = QLabel("Desde")
+        self.lbl_hasta = QLabel("Hasta")
+        self.lbl_desde_2 = QLabel("Después: desde")
+        self.lbl_hasta_2 = QLabel("Después: hasta")
+        f_r.addRow(self.lbl_desde, self.fecha_inicio)
+        f_r.addRow(self.lbl_hasta, self.fecha_fin)
+        f_r.addRow(self.lbl_desde_2, self.fecha_inicio_2)
+        f_r.addRow(self.lbl_hasta_2, self.fecha_fin_2)
         self.lbl_fechas = QLabel()
         self.lbl_fechas.setWordWrap(True)
         self.lbl_fechas.setProperty("rol", "ayuda")
@@ -273,6 +290,7 @@ class PanelFormulario(QWidget):
         f_r.addRow("Período", self.combo_periodo)
         f_r.addRow("Salida", self.combo_salida)
         self._form_resto = f_r
+        self._prod_previo = self.producto_actual()
         raiz.addWidget(caja_resto)
         raiz.addStretch()
         # Columna de etiquetas con el mismo ancho en todas las tarjetas: si no, cada
@@ -300,6 +318,8 @@ class PanelFormulario(QWidget):
         self.spin_escala.valueChanged.connect(self._on_escala_editada)
         self.fecha_inicio.dateChanged.connect(self._aplicar_limites_fechas)
         self.fecha_fin.dateChanged.connect(self._aplicar_limites_fechas)
+        self.fecha_inicio_2.dateChanged.connect(self._aplicar_limites_fechas)
+        self.fecha_fin_2.dateChanged.connect(self._aplicar_limites_fechas)
         self.combo_producto.currentIndexChanged.connect(self._on_producto)
         self.btn_fuente_elev.toggled.connect(self._on_boton_fuente)
         # Antes del bucle de abajo: la FC cacheada debe estar al día cuando `cambiado` llega a receta_actual.
@@ -307,6 +327,7 @@ class PanelFormulario(QWidget):
         for sig in (
             self.panel_params.cambiado, self.selector_aoi.cambiado,
             self.fecha_inicio.dateChanged, self.fecha_fin.dateChanged,
+            self.fecha_inicio_2.dateChanged, self.fecha_fin_2.dateChanged,
             self.chk_mascara.toggled, self.chk_nubes.toggled, self.spin_nubes.valueChanged,
             self.combo_comp.currentIndexChanged,
             self.spin_escala.valueChanged, self.combo_salida.currentIndexChanged,
@@ -614,6 +635,10 @@ class PanelFormulario(QWidget):
         self.combo_producto.model().item(idx).setEnabled(not a_elev)
         self.combo_producto.setItemData(
             idx, _TIP_NO_ELEVACION if a_elev else "", Qt.ItemDataRole.ToolTipRole)
+        idx_c = self.combo_producto.findData(Producto.COMPARACION)
+        self.combo_producto.model().item(idx_c).setEnabled(not a_elev)
+        self.combo_producto.setItemData(
+            idx_c, _TIP_NO_ELEVACION if a_elev else _TIP_COMPARACION, Qt.ItemDataRole.ToolTipRole)
         self._on_producto()
 
     def _on_principal(self, conservar_params: bool = False) -> None:
@@ -694,13 +719,37 @@ class PanelFormulario(QWidget):
     def _on_producto(self) -> None:
         """Período visible solo con serie; con serie o tabla la salida no aplica (se deshabilita).
         No emite `cambiado`: lo hace la conexión directa del combo."""
-        if self._es_elev() and self.producto_actual() is Producto.SERIE_TEMPORAL:
-            # la serie no aplica a un DEM (aunque llegue por código: el ítem está deshabilitado)
+        if self._es_elev() and self.producto_actual() in (Producto.SERIE_TEMPORAL, Producto.COMPARACION):
+            # serie y comparación no aplican a un DEM (aunque lleguen por código: el ítem está deshabilitado)
             self.combo_producto.setCurrentIndex(self.combo_producto.findData(Producto.IMAGEN))
             return
         prod = self.producto_actual()
         self._form_resto.setRowVisible(self.combo_periodo, prod is Producto.SERIE_TEMPORAL)
-        self.combo_salida.setEnabled(prod is Producto.IMAGEN)
+        self.combo_salida.setEnabled(prod in (Producto.IMAGEN, Producto.COMPARACION))
+        comparar = prod is Producto.COMPARACION
+        if comparar and self._prod_previo is not Producto.COMPARACION and not self._cargando:
+            self._fechas_por_defecto_comparacion()
+        self._prod_previo = prod
+        self.lbl_desde.setText("Antes: desde" if comparar else "Desde")
+        self.lbl_hasta.setText("Antes: hasta" if comparar else "Hasta")
+        for w in (self.fecha_inicio_2, self.fecha_fin_2):
+            self._form_resto.setRowVisible(w, comparar)
+        self._aplicar_limites_fechas()
+
+    def _fechas_por_defecto_comparacion(self) -> None:
+        """Al activar Comparación: después = el período actual; antes = mismo largo, un año antes
+        (si así se superpondrían, termina justo cuando empieza el después)."""
+        ini, fin = self.fecha_inicio.date(), self.fecha_fin.date()
+        largo = ini.daysTo(fin)
+        ant_fin = fin.addYears(-1)
+        if ant_fin > ini:
+            ant_fin = ini
+        ant_ini = ant_fin.addDays(-largo)
+        for de, d in ((self.fecha_inicio_2, ini), (self.fecha_fin_2, fin),
+                      (self.fecha_inicio, ant_ini), (self.fecha_fin, ant_fin)):
+            de.blockSignals(True)
+            de.setDate(d)
+            de.blockSignals(False)
 
     def _leer_features(self) -> dict | None:
         """FeatureCollection del AOI si es un archivo (shapefile/GeoJSON) con ≥1 feature; si no, None."""
@@ -758,20 +807,33 @@ class PanelFormulario(QWidget):
         filterDate excluye la fecha final: Desde == Hasta daría 0 imágenes."""
         if self._es_elev():
             return None
+        comparar = self.producto_actual() is Producto.COMPARACION
         ini, fin = self.fecha_inicio.date(), self.fecha_fin.date()
         if ini >= fin:
-            return "La fecha Desde tiene que ser anterior a Hasta"
+            return ("Antes: la fecha Desde tiene que ser anterior a Hasta" if comparar
+                    else "La fecha Desde tiene que ser anterior a Hasta")
+        if comparar:
+            ini2, fin2 = self.fecha_inicio_2.date(), self.fecha_fin_2.date()
+            if ini2 >= fin2:
+                return "Después: la fecha Desde tiene que ser anterior a Hasta"
+            if fin > ini2:
+                f = "yyyy-MM-dd"
+                return (f"Los períodos antes y después se superponen: 'antes' termina el {fin.toString(f)} "
+                        f"y 'después' empieza el {ini2.toString(f)}. 'Antes' tiene que terminar a más "
+                        "tardar cuando empieza 'después'.")
         sen = self._sensor_actual()
         if sen is None or not hasattr(sen, "collection_id"):
             return None
         ini_s, fin_s = catalogo.rango_fechas(sen.collection_id)
         qmin = QDate.fromString(ini_s, "yyyy-MM-dd") if ini_s else None
         qmax = QDate.fromString(fin_s, "yyyy-MM-dd") if fin_s else QDate.currentDate()
-        if qmin is not None and (ini < qmin or fin < qmin):
-            return f"{sen.display_name} tiene datos desde {ini_s}"
-        if fin > qmax:
-            hasta = fin_s or qmax.toString("yyyy-MM-dd")
-            return f"{sen.display_name} tiene datos hasta {hasta}"
+        pares = [(ini, fin)] + ([(ini2, fin2)] if comparar else [])
+        for a, b in pares:
+            if qmin is not None and (a < qmin or b < qmin):
+                return f"{sen.display_name} tiene datos desde {ini_s}"
+            if b > qmax:
+                hasta = fin_s or qmax.toString("yyyy-MM-dd")
+                return f"{sen.display_name} tiene datos hasta {hasta}"
         return None
 
     def motivo_bloqueo(self) -> str | None:
@@ -790,12 +852,14 @@ class PanelFormulario(QWidget):
     def actualizar_estimacion(self, receta: Receta | None) -> None:
         """Aviso vivo de tamaño bajo la escala (solo producto Imagen). La propiedad
         dinámica `nivel` (sin_area | ok | aviso | alerta) queda para que el estilo la pinte."""
-        if receta is None or receta.producto is not Producto.IMAGEN:
-            self._mostrar_aviso("", "")         # la estimación de descarga solo aplica a imagen
+        if receta is None or receta.producto not in (Producto.IMAGEN, Producto.COMPARACION):
+            self._mostrar_aviso("", "")         # la estimación de descarga solo aplica a imagen y comparación
             return
         try:
             bbox = bbox_de(receta.geometria) if tiene_area(receta.geometria) else None
-            aviso = aviso_de_tamano(bbox, receta.escala, n_bandas=len(receta.indices),
+            n_bandas = (len(bandas_comparacion(receta.indices))     # 3 por índice: antes, después, dif.
+                        if receta.producto is Producto.COMPARACION else len(receta.indices))
+            aviso = aviso_de_tamano(bbox, receta.escala, n_bandas=n_bandas,
                                     descarga_directa=receta.salida == Salida.DESCARGA)
         except Exception:  # noqa: BLE001 — geometría vacía/inválida: etiqueta vacía, nunca levanta
             self._mostrar_aviso("", "")
@@ -846,6 +910,7 @@ class PanelFormulario(QWidget):
         return self._armar_receta(sen, geometria, tabla)
 
     def _armar_receta(self, sen, geometria: dict, tabla: bool) -> Receta:
+        comparar = self.producto_actual() is Producto.COMPARACION and not self._es_elev()
         if self._es_elev():
             return Receta(
                 indices=self.indices_seleccionados(),             # derivados, en orden de tildado
@@ -877,6 +942,8 @@ class PanelFormulario(QWidget):
             periodo=(self.combo_periodo.currentData()
                      if self.producto_actual() is Producto.SERIE_TEMPORAL else None),
             features=self._features_aoi if tabla else None,
+            fecha_inicio_2=(self.fecha_inicio_2.date().toString("yyyy-MM-dd") if comparar else None),
+            fecha_fin_2=(self.fecha_fin_2.date().toString("yyyy-MM-dd") if comparar else None),
         )
 
     def cargar_receta(self, cargada) -> list[str]:
@@ -934,7 +1001,9 @@ class PanelFormulario(QWidget):
 
             self.fecha_fin.setDate(QDate.fromString(r.fecha_fin, "yyyy-MM-dd"))
             self.fecha_inicio.setDate(QDate.fromString(r.fecha_inicio, "yyyy-MM-dd"))
-            self._aplicar_limites_fechas()
+            if r.producto is Producto.COMPARACION:
+                self.fecha_fin_2.setDate(QDate.fromString(r.fecha_fin_2, "yyyy-MM-dd"))
+                self.fecha_inicio_2.setDate(QDate.fromString(r.fecha_inicio_2, "yyyy-MM-dd"))
 
             if self.chk_mascara.isEnabled():
                 self.chk_mascara.setChecked(r.mascara_nubes)
@@ -953,7 +1022,8 @@ class PanelFormulario(QWidget):
                 self.combo_salida.setCurrentIndex(idx_sal)
             else:
                 avisos.append(f"La salida '{r.salida.value}' no está disponible: se dejó la actual.")
-            self.combo_producto.setCurrentIndex(idx_prod)   # _on_producto: período y salida
+            self.combo_producto.setCurrentIndex(idx_prod)   # _on_producto: período, salida y fechas "después"
+            self._aplicar_limites_fechas()
             if r.periodo is not None:
                 self.combo_periodo.setCurrentIndex(self.combo_periodo.findData(r.periodo))
             self.spin_escala.setValue(r.escala)

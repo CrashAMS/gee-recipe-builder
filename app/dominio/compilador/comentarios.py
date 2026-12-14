@@ -44,6 +44,30 @@ def vis_params(plan: PlanCompilacion, banda: str) -> tuple[float, float, list[st
     return mn, mx, paleta
 
 
+# Diferencia (comparación antes/después): rango simétrico alrededor de 0 por dominio (asignación del
+# proyecto: las diferencias de índices rara vez pasan de ±0,5; el quemado llega a ±1) y paletas
+# divergentes con el blanco en 0. Burn: positivo = quemado -> verde / blanco / marrón rojizo.
+_RANGO_DIF = {"burn": 1.0}                      # resto: 0.5
+_PALETA_DIF = ["B2182B", "F7F7F7", "1A9850"]    # baja (rojo) / sin cambio / sube (verde)
+_PALETA_DIF_QUEMADO = ["1A9850", "F7F7F7", "8C2D04"]
+
+
+def vis_diferencia(banda: str) -> tuple[float, float, list[str]]:
+    """(min, max, paleta) del mapa de `dX` para el índice `banda` (sin la 'd')."""
+    ind = cargar_catalogo().get(banda)
+    dom = ind.application_domain if ind else ""
+    r = _RANGO_DIF.get(dom, 0.5)
+    return -r, r, (_PALETA_DIF_QUEMADO if dom == "burn" else _PALETA_DIF)
+
+
+def texto_diferencia(indice: str, antes_menos_despues: bool) -> str:
+    """Cómo se calculó la diferencia de un índice (va como comentario en el script)."""
+    if antes_menos_despues:
+        return (f"d{indice} = {indice}_antes - {indice}_despues (convención del dNBR para quemado: "
+                "positivo = más quemado; Key y Benson, 2006)")
+    return f"d{indice} = {indice}_despues - {indice}_antes (positivo = el índice subió)"
+
+
 def _destino(plan: PlanCompilacion) -> str:
     if plan.paso(TipoPaso.SERIE):
         return "serie temporal (tabla y gráfico)"
@@ -65,7 +89,9 @@ def resumen(plan: PlanCompilacion) -> list[str]:
     red = plan.paso(TipoPaso.REDUCTOR)
     serie = plan.paso(TipoPaso.SERIE)
     comp = _COMPOSICION[serie.reductor if serie else red.composicion]
-    return [f"Receta: {', '.join(indices)} con {fuente.coleccion}, del {fechas.inicio} al {fechas.fin}.",
+    cuando = (f"comparación antes ({fechas.inicio} al {fechas.fin}) y después ({fechas.inicio_2} al {fechas.fin_2})"
+              if fechas.inicio_2 else f"del {fechas.inicio} al {fechas.fin}")
+    return [f"Receta: {', '.join(indices)} con {fuente.coleccion}, {cuando}.",
             f"Composición: {comp}"
             f"{'; con máscara de nubes' if plan.paso(TipoPaso.MASCARA) else '; sin máscara de nubes'}. "
             f"Salida: {_destino(plan)}."]
@@ -85,6 +111,8 @@ BLOQUES = {
     "escala": "Convierte los valores crudos del sensor a reflectancia (o temperatura) real.",
     "indices": "Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.",
     "composicion": "Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().",
+    "periodo": "Arma la imagen de un período (fechas, nubes, máscara, escala, índices y composición). Se usa dos veces: antes y después.",
+    "diferencia": "Compara los dos períodos: por cada índice, la imagen de antes, la de después y su diferencia.",
     "serie": "Serie temporal: un valor medio por período dentro de la zona. Para otros períodos, editá la lista.",
     "tabla": "Estadísticas (media, mínimo, máximo, desvío y cantidad de píxeles) por cada polígono.",
     "terreno": "Pendiente, orientación y sombreado se derivan de la elevación.",

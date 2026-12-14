@@ -17,12 +17,13 @@ from app.dominio.errores import ColumnaTablaEnConflicto, DemasiadosPeriodos, Rec
 from app.dominio.periodos import periodos
 from app.dominio import catalogo, tabla_poligonos
 from app.dominio.catalogo import elevacion
-from app.dominio.receta import Producto, Salida, nombre_bandas
+from app.dominio.receta import Producto, Salida, bandas_comparacion, nombre_bandas
 from app.dominio.receta_json import a_json, desde_json
 from app.gee import config
 from app.gee.exportador import ConfigExportTabla
 from app.mapa.preview import (
-    PALETAS, etiqueta_paleta, paleta_por_derivado, paleta_por_dominio, paleta_por_indice, vis_para_leyenda,
+    PALETAS, es_banda_diferencia, etiqueta_paleta, indice_de_banda_comparacion, paleta_diferencia,
+    paleta_por_derivado, paleta_por_dominio, paleta_por_indice, rotulo_banda_comparacion, vis_para_leyenda,
 )
 from app.mapa.widget_mapa import QtWebEngineNoDisponible, WidgetMapa
 from app.ui import tema
@@ -72,6 +73,12 @@ _TEXTO_EJECUTAR = {
     Producto.SERIE_TEMPORAL: "Ejecutalo por mí  ·  serie temporal",
     Producto.TABLA_POLIGONOS: "Ejecutalo por mí  ·  tabla por polígono",
 }
+# Comparación antes/después: sí usa la Salida (descarga, Drive o preview).
+_TEXTO_COMPARACION = {
+    Salida.DESCARGA: "Ejecutalo por mí  ·  comparación a disco",
+    Salida.DRIVE: "Ejecutalo por mí  ·  comparación a Drive / Cloud",
+    Salida.PREVIEW: "Ejecutalo por mí  ·  comparación en el mapa",
+}
 _TEXTO_PREVIEW_INICIAL = "Completá la receta y refrescá para ver el índice sobre el mapa."
 _MENSAJE_LISTO = "Listo. Armá la receta: el script se actualiza en vivo."
 
@@ -80,6 +87,9 @@ def _nombre_base(receta) -> str:
     """Nombre sugerido de archivo: bandas + fechas; en elevación (sin fechas) bandas + DEM."""
     if receta.fuente == elevacion.FUENTE_ELEVACION:
         return f"{nombre_bandas(receta.indices)}_{receta.sensor}"
+    if receta.producto is Producto.COMPARACION:
+        return (f"{nombre_bandas(receta.indices)}_antes_{receta.fecha_inicio}_{receta.fecha_fin}"
+                f"_despues_{receta.fecha_inicio_2}_{receta.fecha_fin_2}")
     return f"{nombre_bandas(receta.indices)}_{receta.fecha_inicio}_{receta.fecha_fin}"
 
 
@@ -304,13 +314,13 @@ class VentanaPrincipal(QMainWindow):
 
     def _texto_ejecutar(self) -> str:
         producto = self.form.producto_actual()
-        if producto is not Producto.IMAGEN:
+        if producto not in (Producto.IMAGEN, Producto.COMPARACION):
             return _TEXTO_EJECUTAR[producto]
         try:
             salida = Salida(self.form.combo_salida.currentData())
         except ValueError:
             salida = Salida.DESCARGA
-        return _TEXTO_EJECUTAR[salida]
+        return (_TEXTO_COMPARACION if producto is Producto.COMPARACION else _TEXTO_EJECUTAR)[salida]
 
     def _sincronizar_texto_ejecutar(self, *_args) -> None:
         """Etiqueta del botón principal = lo que va a ejecutar. Con una ejecución en vuelo
@@ -450,21 +460,30 @@ class VentanaPrincipal(QMainWindow):
         queda en `indices[0]`. Sin señales (el cambio ya viaja por `form.cambiado`)."""
         indices = self.form.indices_seleccionados()
         actual = self.combo_banda.currentData()
+        comparar = self.form.producto_actual() is Producto.COMPARACION and not self.form._es_elev()
+        # comparación: las bandas de salida (X_antes, X_despues, dX) con rótulo legible;
+        # por default la diferencia del primer índice.
+        bandas = ([b for i in indices for b in bandas_comparacion([i])] if comparar else list(indices))
         self.combo_banda.blockSignals(True)
         try:
             self.combo_banda.clear()
-            for sn in indices:
+            for sn in bandas:
                 # elevación: el dato es el nombre de la banda; el texto, su rótulo de UI
-                rotulo = elevacion.rotulo_derivado(sn) if self.form._es_elev() else sn
+                if comparar:
+                    rotulo = rotulo_banda_comparacion(sn)
+                else:
+                    rotulo = elevacion.rotulo_derivado(sn) if self.form._es_elev() else sn
                 self.combo_banda.addItem(rotulo, sn)
-            if actual in indices:
-                self.combo_banda.setCurrentIndex(indices.index(actual))
+            if actual in bandas:
+                self.combo_banda.setCurrentIndex(bandas.index(actual))
+            elif comparar and bandas:
+                self.combo_banda.setCurrentIndex(2)       # dX del primer índice
         finally:
             self.combo_banda.blockSignals(False)
         # Con un solo índice no hay nada que elegir: queda el rótulo + el nombre, sin desplegable activo.
         self.lbl_banda.setVisible(bool(indices))
         self.combo_banda.setVisible(bool(indices))
-        self.combo_banda.setEnabled(len(indices) > 1)
+        self.combo_banda.setEnabled(len(bandas) > 1)
 
     def _banda_preview(self) -> str | None:
         return self.combo_banda.currentData()
@@ -484,10 +503,14 @@ class VentanaPrincipal(QMainWindow):
                 return
             clave, nombre = f"elevacion:{banda}", paleta_por_derivado(banda)
         else:
-            ind = catalogo.cargar_catalogo().get(banda) if banda else self.form._indice_actual()
+            comparar = self.form.producto_actual() is Producto.COMPARACION
+            base = indice_de_banda_comparacion(banda) if (comparar and banda) else banda
+            ind = catalogo.cargar_catalogo().get(base) if base else self.form._indice_actual()
             if ind is None:
                 return
             nombre = paleta_por_indice(ind.short_name, ind.application_domain)
+            if comparar and es_banda_diferencia(banda):
+                nombre = paleta_diferencia(ind.application_domain)    # divergente centrada en 0
             clave = f"{ind.application_domain}:{nombre}"
         if clave == self._dominio_paleta:
             return
@@ -804,7 +827,8 @@ class VentanaPrincipal(QMainWindow):
         a `lbl_conteo`, nunca a un diálogo."""
         receta = self.form.receta_actual()
         if (receta is None or not config.hay_project_configurado()
-                or receta.fuente == elevacion.FUENTE_ELEVACION):   # un DEM no tiene escenas que contar
+                or receta.fuente == elevacion.FUENTE_ELEVACION      # un DEM no tiene escenas que contar
+                or receta.producto is Producto.COMPARACION):         # el conteo cubre un solo período
             self._gen_conteo += 1       # invalida cualquier conteo en vuelo
             self.form.lbl_conteo.setText("")
             return

@@ -38,8 +38,12 @@ PALETAS: dict[str, list[str]] = {
     # Hipsométrica (elevación): verde (bajo) → amarillo → marrón → blanco (alto).
     "terreno": ["2E7D32", "8BC34A", "F2E08A", "C8A15A", "8D6E4B", "6D4C41", "FFFFFF"],
     "grises": ["000000", "FFFFFF"],   # sombreado del relieve
+    # Diferencias de la comparación antes/después: divergentes, blanco en 0 (rango simétrico).
+    "diferencia": ["B2182B", "F7F7F7", "1A9850"],             # baja (rojo) / sin cambio / sube (verde)
+    "diferencia (quemado)": ["1A9850", "F7F7F7", "8C2D04"],   # dX > 0 = más quemado (marrón rojizo)
 }
-_ETIQUETA_PALETA = {"RdYlGn": "Rojo-amarillo-verde"}
+_ETIQUETA_PALETA = {"RdYlGn": "Rojo-amarillo-verde", "diferencia": "Diferencia (rojo-verde)",
+                    "diferencia (quemado)": "Diferencia (quemado)"}
 PALETA_GENERICA = "genérica"
 _PALETA_POR_DOMINIO = {
     "vegetation": "vegetación", "water": "agua", "burn": "quemado",
@@ -85,6 +89,35 @@ def paleta_por_derivado(derivado: str | None) -> str:
     return _PALETA_POR_DERIVADO.get(derivado or "", PALETA_GENERICA)
 
 
+def es_banda_diferencia(banda: str | None) -> bool:
+    """True si `banda` es la diferencia `dX` de una comparación (no `X_antes` / `X_despues`)."""
+    return bool(banda) and banda.startswith("d") and not banda.endswith(("_antes", "_despues"))
+
+
+def indice_de_banda_comparacion(banda: str) -> str:
+    """Índice del que sale una banda de comparación: 'NBR_antes' / 'NBR_despues' / 'dNBR' -> 'NBR'."""
+    for suf in ("_antes", "_despues"):
+        if banda.endswith(suf):
+            return banda[: -len(suf)]
+    return banda[1:] if es_banda_diferencia(banda) else banda
+
+
+def paleta_diferencia(dominio: str | None) -> str:
+    """Paleta divergente de `dX`: en quemado positivo = más quemado (marrón); en el resto, positivo = aumento (verde)."""
+    return "diferencia (quemado)" if dominio == "burn" else "diferencia"
+
+
+def rotulo_banda_comparacion(banda: str) -> str:
+    """Texto de la lista "Ver en el mapa" para una banda de comparación."""
+    from app.dominio.catalogo.indices import resta_antes_menos_despues
+    if banda.endswith("_antes"):
+        return f"{banda[:-6]} antes"
+    if banda.endswith("_despues"):
+        return f"{banda[:-8]} después"
+    sn = banda[1:]
+    return f"{banda} (antes − después)" if resta_antes_menos_despues(sn) else f"{banda} (después − antes)"
+
+
 def vis_para_leyenda(vis: dict) -> dict:
     """Copia del vis con los colores listos para CSS: hex (3/6/8 dígitos) con prefijo '#',
     nombres CSS ('white') intactos. La normalización vive acá para que el JS quede tonto."""
@@ -128,7 +161,14 @@ def estirar_vis_al_rango(imagen, vis: dict) -> tuple[dict, bool]:
     return vis, False
 
 
-def url_tiles_para(imagen, vis_params: dict | None = None, auto_stretch: bool = True) -> PreviewResultado:
+def simetrizar_vis(vis: dict) -> dict:
+    """Copia de `vis` con rango simétrico alrededor de 0: ±max(|min|, |max|) (mapas de diferencia)."""
+    m = max(abs(float(vis["min"])), abs(float(vis["max"])))
+    return {**vis, "min": -m, "max": m}
+
+
+def url_tiles_para(imagen, vis_params: dict | None = None, auto_stretch: bool = True,
+                   simetrico: bool = False) -> PreviewResultado:
     """Dada una ee.Image ya compuesta, devuelve `PreviewResultado(url, vis, estirado)` con la
     URL de tiles (`tile_fetcher.url_format`) lista para `L.tileLayer`. Con `auto_stretch`
     estira min/max por percentiles; sin él (override manual) usa `vis_params` tal cual y
@@ -140,5 +180,7 @@ def url_tiles_para(imagen, vis_params: dict | None = None, auto_stretch: bool = 
     estirado = False
     if auto_stretch:
         vis, estirado = estirar_vis_al_rango(imagen, vis)
+        if simetrico and estirado:
+            vis = simetrizar_vis(vis)      # máx(|p2|, |p98|): el blanco queda en 0
     url = imagen.getMapId(vis)["tile_fetcher"].url_format   # patrón exacto de geemap
     return PreviewResultado(url=url, vis=vis, estirado=estirado)

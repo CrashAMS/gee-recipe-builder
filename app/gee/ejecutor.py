@@ -1,5 +1,5 @@
 """EjecutorGEE síncrono: pipeline eemont → descarga .tif — F2."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import ee
 import eemont  # noqa: F401  (monkeypatcha ee.ImageCollection / ee.Image)
@@ -7,7 +7,9 @@ import eemont  # noqa: F401  (monkeypatcha ee.ImageCollection / ee.Image)
 from app.dominio import estimador  # F1 [HALLAZGO-1.4] — ver nota abajo
 from app.dominio import tabla_poligonos as _tabla
 from app.dominio.catalogo import elevacion as _elev
+from app.dominio.catalogo.indices import resta_antes_menos_despues
 from app.dominio.catalogo.sensores import PERFILES
+from app.dominio.receta import bandas_comparacion
 from .descarga import descargar_imagen
 from .errores import ColeccionVacia, DescargaExcedeLimite, ErrorEjecucionGEE
 
@@ -39,6 +41,19 @@ class SolicitudEjecucion:
     propiedad_nubes: str | None = None   # propiedad GEE de % nubes (viene del perfil de sensor)
     max_nubes_pct: int | None = None     # descarta escenas con nubes >= X %; None = sin filtro
     fuente: str = "espectral"            # "elevacion": collection_id = id de DEM, indices = derivados
+    # Comparación antes/después: fecha_inicio/fecha_fin = "antes"; estas dos = "después".
+    fecha_inicio_2: str | None = None
+    fecha_fin_2: str | None = None
+
+    @property
+    def es_comparacion(self) -> bool:
+        return self.fecha_inicio_2 is not None
+
+    @property
+    def bandas_salida(self) -> list[str]:
+        """Bandas de la imagen que devuelve `construir_imagen`: los índices, o con comparación
+        `X_antes`, `X_despues`, `dX` por índice."""
+        return bandas_comparacion(self.indices) if self.es_comparacion else list(self.indices)
 
 
 def _coleccion_base(sol: SolicitudEjecucion) -> "ee.ImageCollection":
@@ -80,9 +95,10 @@ def construir_coleccion(sol: SolicitudEjecucion) -> "ee.ImageCollection":
     return _procesar_coleccion(sol, col)
 
 
-def _verificar_no_vacia(sol: SolicitudEjecucion, base, filtrada) -> None:
+def _verificar_no_vacia(sol: SolicitudEjecucion, base, filtrada, periodo: str | None = None) -> None:
     """Un solo `getInfo`: total en bounds+fechas y, si hay filtro de nubes, cuántas lo
-    pasan. Con 0 levanta `ColeccionVacia` con la causa y qué probar."""
+    pasan. Con 0 levanta `ColeccionVacia` con la causa y qué probar. En la comparación
+    `periodo` ('antes' / 'después') se nombra en el mensaje."""
     partes = {"total": base.size()}
     if _filtra_nubes(sol):
         partes["filtradas"] = filtrada.size()
@@ -92,16 +108,17 @@ def _verificar_no_vacia(sol: SolicitudEjecucion, base, filtrada) -> None:
     sensor = perfil.display_name if perfil else sol.collection_id
     rango = (f"{sensor} entre {sol.fecha_inicio} y {sol.fecha_fin} sobre la "
              "zona elegida (la fecha final no se incluye en la búsqueda)")
+    de = f"El período '{periodo}' quedó sin imágenes: " if periodo else ""
     if total == 0:
         raise ColeccionVacia(
-            f"No hay imágenes de {rango}.\n\n"
+            f"{de}No hay imágenes de {rango}.\n\n"
             "Probá una de estas:\n"
             "· Ampliar el rango de fechas.\n"
             "· Elegir otro sensor (varios tienen imágenes solo a partir de cierto año).\n"
             "· Mover o agrandar la zona.")
     if "filtradas" in res and int(res["filtradas"] or 0) == 0:
         raise ColeccionVacia(
-            f"Hay {total} {'imagen' if total == 1 else 'imágenes'} de {rango}, pero "
+            f"{de}Hay {total} {'imagen' if total == 1 else 'imágenes'} de {rango}, pero "
             f"ninguna con menos de {sol.max_nubes_pct} % de nubes.\n\n"
             "Probá una de estas:\n"
             "· Subir el máximo de nubes permitido o desactivar ese filtro.\n"
@@ -135,17 +152,39 @@ def construir_imagen_elevacion(sol: SolicitudEjecucion) -> "ee.Image":
     return terreno.select(list(sol.indices)).clip(sol.aoi)
 
 
+def _imagen_periodo(sol: SolicitudEjecucion, periodo: str | None = None) -> "ee.Image":
+    """Un período: filtros → aborto temprano si queda vacío → mask → scale → índices → reducción → select."""
+    base, filtrada = _coleccion_filtrada(sol)
+    _verificar_no_vacia(sol, base, filtrada, periodo)   # mensaje claro, no BandaAusente
+    col = _procesar_coleccion(sol, filtrada)
+    return _REDUCTORES[sol.reduccion](col).select(list(sol.indices))
+
+
+def _comparar(antes: "ee.Image", despues: "ee.Image", indices: list[str]) -> "ee.Image":
+    """Concatena por índice X: `X_antes`, `X_despues`, `dX`. dX = despues - antes salvo los
+    índices de quemado de polaridad normal (dNBR = antes - despues): ver `resta_antes_menos_despues`."""
+    partes = []
+    for i in indices:
+        a, d = antes.select(i), despues.select(i)
+        resta = a.subtract(d) if resta_antes_menos_despues(i) else d.subtract(a)
+        partes += [a.rename(f"{i}_antes"), d.rename(f"{i}_despues"), resta.rename(f"d{i}")]
+    return ee.Image.cat(partes)
+
+
 def construir_imagen(sol: SolicitudEjecucion) -> ee.Image:
     """Pipeline [decisión #9]: mask → scale → index (por imagen) → reduce → select → clip.
-    Con `sol.fuente == "elevacion"` despacha a `construir_imagen_elevacion`."""
+    Con `sol.fuente == "elevacion"` despacha a `construir_imagen_elevacion`. Con comparación
+    (`sol.es_comparacion`) arma el período antes y el después con el mismo pipeline y devuelve
+    las bandas `X_antes`, `X_despues`, `dX` (`sol.bandas_salida`)."""
     if _elev.es_elevacion(sol.fuente):
         return construir_imagen_elevacion(sol)
     _validar_reduccion(sol)
-    base, filtrada = _coleccion_filtrada(sol)
-    _verificar_no_vacia(sol, base, filtrada)      # aborto temprano: mensaje claro, no BandaAusente
-    col = _procesar_coleccion(sol, filtrada)
-    imagen = _REDUCTORES[sol.reduccion](col).select(list(sol.indices))
-    return imagen.clip(sol.aoi)
+    if sol.es_comparacion:
+        antes = _imagen_periodo(replace(sol, fecha_inicio_2=None, fecha_fin_2=None), "antes")
+        despues = _imagen_periodo(replace(sol, fecha_inicio=sol.fecha_inicio_2, fecha_fin=sol.fecha_fin_2,
+                                          fecha_inicio_2=None, fecha_fin_2=None), "después")
+        return _comparar(antes, despues, list(sol.indices)).clip(sol.aoi)
+    return _imagen_periodo(sol).clip(sol.aoi)
 
 
 def _reducer_tabla(indice: str) -> "ee.Reducer":
@@ -225,7 +264,7 @@ def verificar_banda_presente(imagen: ee.Image, bandas_esperadas: list[str]) -> N
 def ejecutar_a_disco(sol: SolicitudEjecucion, ruta_destino: str) -> str:
     """Corre la receta y baja el .tif. Pre-chequea tamaño (F1) y banda presente."""
     imagen = construir_imagen(sol)
-    verificar_banda_presente(imagen, sol.indices)  # [decisión #6]
+    verificar_banda_presente(imagen, sol.bandas_salida)  # [decisión #6]
 
     # Pre-chequeo proactivo de tamaño [decisión #4 / HALLAZGO-1.4].
     # estimador.estimar_tamano_descarga es dominio puro (F1) y NO acepta ee.Geometry:
@@ -235,7 +274,7 @@ def ejecutar_a_disco(sol: SolicitudEjecucion, ruta_destino: str) -> str:
     lats = [p[1] for p in coords]
     bbox_lonlat = (min(lons), min(lats), max(lons), max(lats))
     est = estimador.estimar_tamano_descarga(
-        bbox_lonlat=bbox_lonlat, escala_m=sol.scale, n_bandas=len(sol.indices), dtype="float32"
+        bbox_lonlat=bbox_lonlat, escala_m=sol.scale, n_bandas=len(sol.bandas_salida), dtype="float32"
     )
     if est.excede:
         raise DescargaExcedeLimite(
