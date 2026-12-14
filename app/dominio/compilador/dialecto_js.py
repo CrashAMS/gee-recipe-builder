@@ -15,6 +15,7 @@ from app.dominio.receta import Receta, Salida
 from app.dominio.catalogo.sensores import PERFILES
 from app.dominio.catalogo.indices import cargar_catalogo
 from app.dominio.compilador.base import geojson_js, prop_nubes_filtro, reductor
+from app.dominio.catalogo import elevacion as _elev
 from app.dominio.errores import MascaraNoDisponibleJS
 
 # --- Máscara de nubes por collection ID (ee_extra.QA.clouds.maskClouds, lookup). ---
@@ -257,7 +258,7 @@ def _params_banda_js(coleccion: str, indices: tuple[str, ...],
 _RENDERIZA = frozenset({
     TipoPaso.FUENTE, TipoPaso.FILTRO_FECHAS, TipoPaso.FILTRO_NUBES, TipoPaso.MASCARA,
     TipoPaso.ESCALA, TipoPaso.INDICES, TipoPaso.REDUCTOR, TipoPaso.SALIDA, TipoPaso.SERIE,
-    TipoPaso.TABLA})
+    TipoPaso.TABLA, TipoPaso.TERRENO})
 
 
 def _banda(bandas: tuple[str, ...]) -> str:
@@ -332,10 +333,42 @@ def _tabla(t: Tabla) -> list[str]:
     return lineas
 
 
+def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
+    """Elevación: DEM -> ee.Terrain.products -> bandas en español -> clip; cola como el resto."""
+    fuente = plan.paso(TipoPaso.FUENTE)
+    terreno = plan.paso(TipoPaso.TERRENO)
+    dem = _elev.DEMS[terreno.dem]
+    lineas = [f"var aoi = ee.Geometry({geojson_js(fuente.geometria)});"]
+    if dem.es_coleccion:
+        lineas += [f"// {dem.rotulo}: mosaico de tiles sobre el AOI",
+                   f"var tiles = ee.ImageCollection('{dem.id_gee}');",
+                   f"var dem = tiles.filterBounds(aoi).select('{dem.banda}').mosaic()",
+                   "  .setDefaultProjection(tiles.first().select('" + dem.banda + "').projection());"]
+    else:
+        lineas.append(f"// {dem.rotulo}")
+        lineas.append(f"var dem = ee.Image('{dem.id_gee}').select('{dem.banda}');")
+    lineas.append("dem = dem.rename('elevation');")
+    orig = ", ".join(f"'{b}'" for b in _elev.BANDAS_TERRAIN)
+    dest = ", ".join(f"'{b}'" for b in _elev.BANDAS_DERIVADOS)
+    sel = ", ".join(f"'{b}'" for b in terreno.derivados)
+    cuerpo = [
+        "// Derivados de terreno (ee.Terrain), con nombres de banda en español",
+        "var terreno = ee.Terrain.products(dem)",
+        f"  .select([{orig}], [{dest}]);",
+        f"var img = terreno.select([{sel}]).clip(aoi);"]
+    segs: list[Segmento] = [((TipoPaso.FUENTE,), lineas), ((TipoPaso.TERRENO,), cuerpo)]
+    tabla = plan.paso(TipoPaso.TABLA)
+    segs.append(((TipoPaso.TABLA,), _tabla(tabla)) if tabla
+                else ((TipoPaso.SALIDA,), _cola_salida(plan)))
+    return segs
+
+
 def segmentos(plan: PlanCompilacion) -> list[Segmento]:
     """Render JS por segmentos. Levanta MascaraNoDisponibleJS al resolver `Mascara`
     (después de la validación neutral de `construir_plan`)."""
     verificar_tipos(plan, _RENDERIZA)
+    if plan.paso(TipoPaso.TERRENO):
+        return _segmentos_elevacion(plan)
     fuente = plan.paso(TipoPaso.FUENTE)
     fechas = plan.paso(TipoPaso.FILTRO_FECHAS)
     nubes = plan.paso(TipoPaso.FILTRO_NUBES)

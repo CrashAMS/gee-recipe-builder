@@ -26,7 +26,8 @@ def solicitud_desde_receta(receta: Receta) -> "ejecutor.SolicitudEjecucion":
     """
     import ee  # import tardío: solo cuando ya hay sesión GEE
 
-    prop_nubes = catalogo.propiedad_nubes(receta.sensor)
+    elevacion = receta.fuente == "elevacion"
+    prop_nubes = None if elevacion else catalogo.propiedad_nubes(receta.sensor)
     if receta.max_nubes_pct is not None and prop_nubes is None:
         raise FiltroNubesNoDisponible(
             f"El sensor {receta.sensor} no tiene propiedad de % de nubes: no se puede filtrar por escena.")
@@ -43,6 +44,7 @@ def solicitud_desde_receta(receta: Receta) -> "ejecutor.SolicitudEjecucion":
         params_indice=dict(receta.parametros),
         propiedad_nubes=prop_nubes,
         max_nubes_pct=receta.max_nubes_pct,
+        fuente=receta.fuente,
     )
 
 
@@ -433,6 +435,8 @@ class WorkerSerieTemporal(QRunnable):
         filas: list[FilaSerie] = []
         try:
             r = self.receta
+            if r.fuente == "elevacion":     # defensa: Receta ya lo rechaza y la UI deshabilita la serie
+                raise ValueError("La elevación no admite serie temporal.")
             lista = periodos(r.fecha_inicio, r.fecha_fin, r.periodo)
             with _LOCK_SESION:
                 auth.asegurar_sesion(self.project_id)

@@ -22,6 +22,7 @@ from app.dominio.receta import Composicion, Producto, Receta, nombre_bandas
 from app.dominio.receta import Salida as DestinoSalida
 from app.dominio.compilador.base import prop_nubes_filtro
 from app.dominio import tabla_poligonos
+from app.dominio.catalogo import elevacion as _elev
 from app.dominio.periodos import periodos
 
 
@@ -36,6 +37,7 @@ class TipoPaso(str, Enum):
     SALIDA = "salida"
     SERIE = "serie"                 # F8: reemplaza REDUCTOR + SALIDA con producto serie
     TABLA = "tabla"                 # F9: reemplaza SALIDA con producto tabla_poligonos
+    TERRENO = "terreno"             # elevación: derivados de ee.Terrain + clip (reemplaza fechas..reductor)
 
 
 @dataclass(frozen=True)
@@ -120,8 +122,16 @@ class Tabla:
     descripcion: str                      # nombre de la tarea (rama drive)
 
 
+@dataclass(frozen=True)
+class Terreno:
+    """Elevación: DEM -> bandas `derivados` (ee.Terrain) recortadas al AOI en `img`."""
+    tipo_paso: ClassVar[TipoPaso] = TipoPaso.TERRENO
+    dem: str                        # id corto del DEM (clave de catalogo.elevacion.DEMS)
+    derivados: tuple[str, ...]      # == Receta.indices, en orden de bandas de salida
+
+
 Paso = Union[Fuente, FiltroFechas, FiltroNubes, Mascara, Escala, Indices, Reductor, Salida, Serie,
-             Tabla]
+             Tabla, Terreno]
 # Segmento renderizado: tipos de paso que cubre (vacío = preámbulo) + sus líneas.
 Segmento = tuple[tuple[TipoPaso, ...], list[str]]
 
@@ -144,8 +154,10 @@ def construir_plan(r: Receta) -> PlanCompilacion:
     Indices → (Reductor → Salida | Reductor → Tabla | Serie). Levanta FiltroNubesNoDisponible
     (ver docstring del módulo), con serie DemasiadosPeriodos (> 60 períodos) y con tabla
     TablaSinPoligonos / ColumnaTablaEnConflicto."""
-    prop_nubes = prop_nubes_filtro(r)
     nombres = tuple(r.indices)
+    if _elev.es_elevacion(r.fuente):
+        return _plan_elevacion(r, nombres)
+    prop_nubes = prop_nubes_filtro(r)
     pasos: list[Paso] = [Fuente(r.sensor, copy.deepcopy(r.geometria)), FiltroFechas(r.fecha_inicio, r.fecha_fin)]
     if prop_nubes:
         pasos.append(FiltroNubes(prop_nubes, r.max_nubes_pct))
@@ -165,6 +177,21 @@ def construir_plan(r: Receta) -> PlanCompilacion:
     else:
         pasos += [Reductor(r.composicion),
                   Salida(r.salida, r.escala, nombres, nombre_bandas(nombres))]
+    return PlanCompilacion(tuple(pasos))
+
+
+def _plan_elevacion(r: Receta, nombres: tuple[str, ...]) -> PlanCompilacion:
+    """Fuente(DEM) → Terreno (+clip) → Salida | Tabla. Sin fechas, nubes, máscara ni reductor."""
+    dem = _elev.validar_dem(r.sensor)
+    pasos: list[Paso] = [Fuente(dem.id_gee, copy.deepcopy(r.geometria)), Terreno(dem.id, nombres)]
+    if r.producto is Producto.TABLA_POLIGONOS:
+        fc = tabla_poligonos.exigir_poligonos(r.features)
+        columnas = tabla_poligonos.columnas_para(fc, nombres)
+        rama = "local" if tabla_poligonos.es_local(fc) else "drive"
+        pasos.append(Tabla(copy.deepcopy(fc), nombres, r.escala, rama, tuple(columnas),
+                           f"tabla_{nombre_bandas(nombres)}"))
+    else:
+        pasos.append(Salida(r.salida, r.escala, nombres, nombre_bandas(nombres)))
     return PlanCompilacion(tuple(pasos))
 
 

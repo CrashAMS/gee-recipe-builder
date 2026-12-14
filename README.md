@@ -36,6 +36,8 @@ remote sensing.
   (Sentinel-2, Landsat 4–9, MODIS families).
 - **Find indices fast** — search by acronym or name, filter by application
   domain, and combine several indices in one recipe (one multiband output).
+- **Elevation mode** — switch to a DEM recipe (Copernicus GLO-30 or SRTM, 30 m)
+  with elevation, slope, aspect and hillshade as bands; no dates or cloud mask.
 - **Flexible area of interest** — load a shapefile (`.shp`/`.zip`), a GeoJSON,
   draw it on the map, or type a bounding box. Projected or malformed files are
   caught on load with a clear message.
@@ -64,6 +66,7 @@ remote sensing.
 | Interactive map (draw AOI + live index preview) | ✅ Done |
 | Async export to Google Drive / Cloud Storage | ✅ Done |
 | Multi-index recipes, time series, per-polygon statistics | ✅ Done |
+| Elevation recipes (GLO-30 / SRTM, slope, aspect, hillshade) | ✅ Done (image and per-polygon table) |
 | Dark theme, syntax-highlighted script viewer, map legend | ✅ Done |
 
 The core "intent → script" translation is covered by golden tests that require

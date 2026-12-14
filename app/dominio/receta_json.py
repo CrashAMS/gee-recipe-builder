@@ -14,6 +14,9 @@ from app.dominio.errores import RangoFechasInvalido, RecetaJSONInvalida
 from app.dominio.receta import Receta
 
 VERSION = 1
+# Campos que el JSON de una receta de elevación no necesita traer.
+_OPCIONALES_ELEVACION = {"fecha_inicio": "", "fecha_fin": "", "mascara_nubes": False,
+                         "composicion": "mosaic"}
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,9 @@ def a_json(receta: Receta, descriptor_aoi: dict | None = None) -> str:
 
 
 def _validar_tipos(k: dict) -> None:
+    elev = k.get("fuente") == "elevacion"
+    if "fuente" in k and not isinstance(k["fuente"], str):
+        raise RecetaJSONInvalida(f"'fuente' debe ser texto (se recibió {k['fuente']!r}).")
     for nombre in ("sensor", "fecha_inicio", "fecha_fin", "composicion", "salida"):
         if not isinstance(k[nombre], str):
             raise RecetaJSONInvalida(f"'{nombre}' debe ser texto (se recibió {k[nombre]!r}).")
@@ -47,7 +53,7 @@ def _validar_tipos(k: dict) -> None:
     if fc is not None and not (isinstance(fc, dict) and fc.get("type") == "FeatureCollection"
                                and isinstance(fc.get("features"), list)):
         raise RecetaJSONInvalida("'features' debe ser una FeatureCollection GeoJSON o null.")
-    for nombre in ("fecha_inicio", "fecha_fin"):
+    for nombre in () if elev else ("fecha_inicio", "fecha_fin"):
         try:
             date.fromisoformat(k[nombre])
         except ValueError as e:
@@ -110,10 +116,15 @@ def desde_json(texto: str) -> RecetaCargada:
             "Falta la geometría de la receta ('geometria' debe ser un GeoJSON con 'type').")
 
     datos = _traducir_indice_legado(datos)
+    if datos.get("fuente", "espectral") not in ("espectral", "elevacion"):
+        raise RecetaJSONInvalida(
+            f"'fuente' debe ser 'espectral' o 'elevacion' (se recibió {datos['fuente']!r}).")
     kwargs = {}
     for f in fields(Receta):
         if f.name in datos:
             kwargs[f.name] = datos[f.name]
+        elif f.name in _OPCIONALES_ELEVACION and datos.get("fuente") == "elevacion":
+            kwargs[f.name] = _OPCIONALES_ELEVACION[f.name]   # la elevación no usa fechas/máscara/composición
         elif f.default is MISSING and f.default_factory is MISSING:
             raise RecetaJSONInvalida(f"Falta el campo obligatorio '{f.name}' en la receta.")
     _validar_tipos(kwargs)

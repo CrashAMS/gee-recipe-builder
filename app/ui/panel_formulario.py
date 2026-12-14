@@ -3,17 +3,18 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QFormLayout, QComboBox, QCheckBox, QDateEdit, QLabel, QFrame,
-    QSpinBox, QLineEdit, QHBoxLayout, QListWidget, QListWidgetItem,
+    QSpinBox, QLineEdit, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton, QButtonGroup,
 )
 from pathlib import Path
 
 from PySide6.QtCore import Signal, QDate, Qt
 
 from app.dominio import catalogo
+from app.dominio.catalogo import elevacion as elev
 from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
 from app.dominio.estimador import aviso_de_tamano
 from app.dominio.errores import FuenteAOIError, RangoFechasInvalido
-from app.dominio.receta import PERIODOS, Producto, Receta, Salida
+from app.dominio.receta import PERIODOS, Composicion, Producto, Receta, Salida
 from app.ui import tema
 from app.ui.chips_indices import ChipsIndices
 from app.ui.widget_parametros import PanelParametros
@@ -36,6 +37,9 @@ PRODUCTOS = [  # (etiqueta, Producto)
 _TIP_TABLA = "Media, mínimo, máximo, desvío y n de cada índice por polígono, conservando los atributos del archivo."
 _TIP_TABLA_NO = "Requiere un shapefile o GeoJSON con polígonos; no disponible con rectángulo ni dibujo"
 _ETIQUETAS_PERIODO = {"mensual": "Mensual", "16_dias": "16 días", "anual": "Anual"}
+_TIP_NO_ELEVACION = "No aplica a elevación"
+_DESC_ELEVACION = ("Pendiente, orientación y sombreado se calculan con ee.Terrain.products sobre el "
+                   "modelo de elevación elegido. Fechas, máscara de nubes y composición no aplican.")
 _ANCHO_ETIQUETAS = 88   # px; entra "Composición" con la fuente del tema
 
 
@@ -97,9 +101,36 @@ class PanelFormulario(QWidget):
         # Se invalida al cambiar el AOI; receta_actual() deja de leer disco en cada llamada.
         self._cache_geometria: tuple[tuple, dict | None, str | None] | None = None
         self._cargando = False                   # True durante cargar_receta (el AOI se evalúa al final)
+        # Fuente de datos: espectral (índices + sensor) o elevación (derivados + DEM). Al cambiar de
+        # modo se guarda/restaura lo del modo que se deja, para no perder la selección.
+        self._fuente = elev.FUENTE_ESPECTRAL
+        self._sel_espectral: list[str] = []
+        self._sel_elev: list[str] = ["elevacion"]   # la elevación viene tildada por default
+        self._sensor_espectral = None
+        self._dem_id = elev.DEM_DEFECTO
+        self._escala_espectral = 10
+        self._escala_manual_espectral = False
+
+        # --- Fuente: Índices espectrales | Elevación (control segmentado, mismo estilo que JS | Python) ---
+        fila_fuente = QHBoxLayout()
+        fila_fuente.setSpacing(0)
+        self.btn_fuente_espectral = QPushButton("Índices espectrales")
+        self.btn_fuente_elev = QPushButton("Elevación")
+        self._grupo_fuente = QButtonGroup(self)
+        self._grupo_fuente.setExclusive(True)
+        for boton, posicion in ((self.btn_fuente_espectral, "izq"), (self.btn_fuente_elev, "der")):
+            boton.setCheckable(True)
+            boton.setProperty("variant", "segmento")
+            boton.setProperty("posicion", posicion)
+            self._grupo_fuente.addButton(boton)
+            fila_fuente.addWidget(boton)
+        fila_fuente.addStretch()
+        self.btn_fuente_espectral.setChecked(True)
+        raiz.addLayout(fila_fuente)
 
         # --- Índice (primera decisión, index-first) ---
         caja_indice, cuerpo = _tarjeta(1, "Índice espectral")
+        self._lbl_titulo_indice = caja_indice.findChild(QLabel, "pasoTitulo")
         f_idx = _form_layout(cuerpo)
         # Buscador: texto libre + dominio. Filtran lo que muestra la lista (la selección no se toca).
         self.edit_buscar = QLineEdit()
@@ -140,9 +171,11 @@ class PanelFormulario(QWidget):
 
         # --- Sensor (filtrado por el índice) ---
         caja_sensor, cuerpo = _tarjeta(2, "Sensor")
+        self._lbl_titulo_sensor = caja_sensor.findChild(QLabel, "pasoTitulo")
         f_sen = _form_layout(cuerpo)
         self.combo_sensor = QComboBox()
         f_sen.addRow("Sensor", self.combo_sensor)
+        self._f_sen = f_sen
         raiz.addWidget(caja_sensor)
 
         # --- Zona (AOI) ---
@@ -170,6 +203,7 @@ class PanelFormulario(QWidget):
         self.spin_nubes.setSuffix(" %")
         fila_nubes = QWidget()
         fila_nubes.setObjectName("filaTransparente")
+        self._fila_nubes = fila_nubes
         h_nubes = QHBoxLayout(fila_nubes)
         h_nubes.setContentsMargins(0, 0, 0, 0)
         h_nubes.addWidget(self.chk_nubes)
@@ -239,6 +273,7 @@ class PanelFormulario(QWidget):
         self.fecha_inicio.dateChanged.connect(self._aplicar_limites_fechas)
         self.fecha_fin.dateChanged.connect(self._aplicar_limites_fechas)
         self.combo_producto.currentIndexChanged.connect(self._on_producto)
+        self.btn_fuente_elev.toggled.connect(self._on_boton_fuente)
         # Antes del bucle de abajo: la FC cacheada debe estar al día cuando `cambiado` llega a receta_actual.
         self.selector_aoi.cambiado.connect(self._on_aoi_cambiado)
         for sig in (
@@ -257,7 +292,16 @@ class PanelFormulario(QWidget):
 
     def _indice_actual(self):
         """`Indice` principal (el primero elegido) o None si no hay selección."""
+        if self._es_elev():
+            return None
         return catalogo.cargar_catalogo().get(self._sel[0]) if self._sel else None
+
+    def fuente_actual(self) -> str:
+        """`elev.FUENTE_ESPECTRAL` o `elev.FUENTE_ELEVACION`."""
+        return self._fuente
+
+    def _es_elev(self) -> bool:
+        return elev.es_elevacion(self._fuente)
 
     def indices_seleccionados(self) -> list[str]:
         """Índices elegidos en orden de tildado; [0] = principal. Vacío si no hay ninguno."""
@@ -277,8 +321,12 @@ class PanelFormulario(QWidget):
         try:
             self.lista_indices.clear()
             for ind in self._filtrados:
-                it = QListWidgetItem(f"{ind.short_name} — {ind.long_name}")
-                it.setData(Qt.ItemDataRole.UserRole, ind.short_name)
+                if self._es_elev():     # en modo elevación `_filtrados` son nombres de derivado
+                    it = QListWidgetItem(elev.rotulo_derivado(ind))
+                    it.setData(Qt.ItemDataRole.UserRole, ind)
+                else:
+                    it = QListWidgetItem(f"{ind.short_name} — {ind.long_name}")
+                    it.setData(Qt.ItemDataRole.UserRole, ind.short_name)
                 self.lista_indices.addItem(it)
         finally:
             self.lista_indices.blockSignals(False)
@@ -295,16 +343,16 @@ class PanelFormulario(QWidget):
                 marcado = sn in sel
                 it.setCheckState(Qt.CheckState.Checked if marcado else Qt.CheckState.Unchecked)
                 flags = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable
-                if marcado or not sel or self._hay_sensor_comun([*sel, sn]):
+                if self._es_elev() or marcado or not sel or self._hay_sensor_comun([*sel, sn]):
                     it.setFlags(flags | Qt.ItemFlag.ItemIsEnabled)
                     it.setToolTip("Principal: define sensor y parámetros"
-                                  if sel and sn == sel[0] else "")
+                                  if sel and sn == sel[0] and not self._es_elev() else "")
                 else:
                     it.setFlags(flags)
                     it.setToolTip("sin sensor en común con la selección")
         finally:
             self.lista_indices.blockSignals(False)
-        self.chips_indices.set_indices(list(sel))
+        self.chips_indices.set_indices(list(sel), con_principal=not self._es_elev())
 
     def _on_item_lista(self, item: QListWidgetItem) -> None:
         self._cambiar_seleccion(item.data(Qt.ItemDataRole.UserRole),
@@ -313,6 +361,14 @@ class PanelFormulario(QWidget):
     def _cambiar_seleccion(self, sn: str, marcar: bool) -> None:
         """Tilda/destilda `sn` (lista o ✕ de un chip). Si cambia el principal se repuebla
         sensor y parámetros; si no, se conservan."""
+        if self._es_elev():             # los derivados son independientes: sin principal ni sensor común
+            if marcar and sn not in self._sel:
+                self._sel.append(sn)
+            elif not marcar and sn in self._sel:
+                self._sel.remove(sn)
+            self._estados_lista()
+            self.cambiado.emit()
+            return
         antes = self._sel[0] if self._sel else None
         if marcar:
             if sn in self._sel or (self._sel and not self._hay_sensor_comun([*self._sel, sn])):
@@ -355,6 +411,8 @@ class PanelFormulario(QWidget):
     def _repoblar_sensores(self, conservar: bool) -> None:
         """`combo_sensor` = intersección de sensores de la selección (sin señales)."""
         actual = self._sensor_actual()
+        if not hasattr(actual, "collection_id"):    # el combo traía DEMs: se vuelve al sensor previo
+            actual = self._sensor_espectral
         self.combo_sensor.blockSignals(True)
         try:
             self.combo_sensor.clear()
@@ -389,7 +447,103 @@ class PanelFormulario(QWidget):
         self._aplicar_filtro(catalogo.buscar())
 
     def _sensor_actual(self):
+        """`Sensor` (espectral) o `Dem` (elevación) del combo; None si está vacío."""
         return self.combo_sensor.currentData()
+
+    # ---- fuente: índices espectrales | elevación ----
+    def _on_boton_fuente(self, _marcado: bool = False) -> None:
+        nueva = elev.FUENTE_ELEVACION if self.btn_fuente_elev.isChecked() else elev.FUENTE_ESPECTRAL
+        self.blockSignals(True)
+        try:
+            self._aplicar_fuente(nueva)
+        finally:
+            self.blockSignals(False)
+        self.cambiado.emit()
+
+    def _marcar_boton_fuente(self, fuente: str) -> None:
+        """Sincroniza el control segmentado sin disparar `_on_boton_fuente`."""
+        for b in (self.btn_fuente_espectral, self.btn_fuente_elev):
+            b.blockSignals(True)
+        try:
+            (self.btn_fuente_elev if elev.es_elevacion(fuente) else self.btn_fuente_espectral).setChecked(True)
+        finally:
+            for b in (self.btn_fuente_espectral, self.btn_fuente_elev):
+                b.blockSignals(False)
+
+    def _aplicar_fuente(self, fuente: str) -> None:
+        """Cambia el modo del formulario conservando lo del modo que se deja. No emite
+        `cambiado` por su cuenta (lo hace el llamador, que bloquea las señales del form)."""
+        if fuente == self._fuente:
+            return
+        a_elev = elev.es_elevacion(fuente)
+        if a_elev:
+            self._sel_espectral = list(self._sel)
+            self._sensor_espectral = self._sensor_actual()
+            self._escala_espectral = self.spin_escala.value()
+            self._escala_manual_espectral = self._escala_manual
+            self._escala_manual = False       # la escala del DEM se decide aparte
+            self._sel = list(self._sel_elev)
+        else:
+            self._sel_elev = list(self._sel)
+            self._sel = list(self._sel_espectral)
+            self._escala_manual = self._escala_manual_espectral
+            if self._escala_manual:
+                self._set_escala_silencioso(self._escala_espectral)
+        self._fuente = fuente
+        self._marcar_boton_fuente(fuente)
+        self._lbl_titulo_indice.setText("Elevación" if a_elev else "Índice espectral")
+        self._lbl_titulo_sensor.setText("Modelo de elevación" if a_elev else "Sensor")
+        etiqueta = self._f_sen.labelForField(self.combo_sensor)
+        if etiqueta is not None:
+            etiqueta.setText("Modelo" if a_elev else "Sensor")
+        for w in (self.edit_buscar, self.combo_dominio):
+            self._f_idx.setRowVisible(w, not a_elev)
+        self.lista_indices.setToolTip(
+            "Tildá los derivados: se descargan juntos en un GeoTIFF multibanda" if a_elev else
+            "Tildá los índices: se descargan juntos en un GeoTIFF multibanda. "
+            "El primero que tildes es el principal")
+        self._aplicar_restricciones_elev()
+        if a_elev:
+            self._aplicar_filtro(list(elev.BANDAS_DERIVADOS))
+            self._f_idx.setRowVisible(self.panel_params, False)
+            self.lbl_desc.setText(_DESC_ELEVACION)
+            self._poblar_combo_dem()
+            self._on_sensor()
+        else:
+            self._aplicar_filtro(catalogo.buscar(self.edit_buscar.text(), self.combo_dominio.currentData()))
+            self._on_principal(conservar_params=True)    # repuebla params, sensores (el previo) y fechas
+            self._sensor_espectral = None
+
+    def _set_escala_silencioso(self, valor: int) -> None:
+        self.spin_escala.blockSignals(True)
+        try:
+            self.spin_escala.setValue(valor)
+        finally:
+            self.spin_escala.blockSignals(False)
+
+    def _poblar_combo_dem(self) -> None:
+        self.combo_sensor.blockSignals(True)
+        try:
+            self.combo_sensor.clear()
+            for dem in elev.listar_dems():
+                self.combo_sensor.addItem(dem.rotulo, dem)
+            pos = self.combo_sensor.findText(elev.DEMS.get(self._dem_id, elev.DEMS[elev.DEM_DEFECTO]).rotulo)
+            self.combo_sensor.setCurrentIndex(max(0, pos))
+        finally:
+            self.combo_sensor.blockSignals(False)
+
+    def _aplicar_restricciones_elev(self) -> None:
+        """Oculta lo que no aplica a un DEM (fechas, máscara, nubes, composición) y deshabilita
+        la serie temporal. No toca el estado de esos widgets: al volver al modo espectral siguen igual."""
+        a_elev = self._es_elev()
+        for w in (self.fecha_inicio, self.fecha_fin, self.chk_mascara, self._fila_nubes,
+                  self.lbl_conteo, self.combo_comp):
+            self._form_resto.setRowVisible(w, not a_elev)
+        idx = self.combo_producto.findData(Producto.SERIE_TEMPORAL)
+        self.combo_producto.model().item(idx).setEnabled(not a_elev)
+        self.combo_producto.setItemData(
+            idx, _TIP_NO_ELEVACION if a_elev else "", Qt.ItemDataRole.ToolTipRole)
+        self._on_producto()
 
     def _on_principal(self, conservar_params: bool = False) -> None:
         """Cambió el principal (o la selección quedó vacía): descripción, params y sensores."""
@@ -419,6 +573,11 @@ class PanelFormulario(QWidget):
         sen = self._sensor_actual()
         if sen is None:
             return
+        if self._es_elev():             # `sen` es un Dem: sin máscara, nubes ni fechas
+            self._dem_id = sen.id
+            self._escala_por_defecto(sen.escala_m)
+            self.cambiado.emit()
+            return
         soporta = catalogo.soporta_mascara(sen.collection_id)  # [HALLAZGO-2.4] — recibe el ID string
         self.chk_mascara.setEnabled(soporta)
         if not soporta:
@@ -438,14 +597,20 @@ class PanelFormulario(QWidget):
         else:
             self.chk_nubes.setToolTip("")
         nativa = catalogo.escala_nativa(sen.collection_id)
-        if nativa is not None and not self._escala_manual:
-            self.spin_escala.blockSignals(True)   # set programático: ni cambiado extra ni flag manual
-            try:
-                self.spin_escala.setValue(nativa)
-            finally:
-                self.spin_escala.blockSignals(False)
+        if nativa is not None:
+            self._escala_por_defecto(nativa)
         self._aplicar_limites_fechas()
         self.cambiado.emit()
+
+    def _escala_por_defecto(self, valor: int) -> None:
+        """Pone la escala nativa de la fuente salvo que el usuario la haya editado."""
+        if self._escala_manual:
+            return
+        self.spin_escala.blockSignals(True)   # set programático: ni cambiado extra ni flag manual
+        try:
+            self.spin_escala.setValue(valor)
+        finally:
+            self.spin_escala.blockSignals(False)
 
     def producto_actual(self) -> Producto:
         return Producto(self.combo_producto.currentData())
@@ -453,6 +618,10 @@ class PanelFormulario(QWidget):
     def _on_producto(self) -> None:
         """Período visible solo con serie; con serie o tabla la salida no aplica (se deshabilita).
         No emite `cambiado`: lo hace la conexión directa del combo."""
+        if self._es_elev() and self.producto_actual() is Producto.SERIE_TEMPORAL:
+            # la serie no aplica a un DEM (aunque llegue por código: el ítem está deshabilitado)
+            self.combo_producto.setCurrentIndex(self.combo_producto.findData(Producto.IMAGEN))
+            return
         prod = self.producto_actual()
         self._form_resto.setRowVisible(self.combo_periodo, prod is Producto.SERIE_TEMPORAL)
         self.combo_salida.setEnabled(prod is Producto.IMAGEN)
@@ -513,7 +682,7 @@ class PanelFormulario(QWidget):
         final: Desde == Hasta daría 0 imágenes. Desde llega hasta el penúltimo día del
         sensor y Hasta arranca el segundo, así el par siempre tiene al menos un día.
         No emite `cambiado`."""
-        if self._aplicando_limites:
+        if self._aplicando_limites or self._es_elev():
             return
         sen = self._sensor_actual()
         if sen is None:
@@ -566,8 +735,9 @@ class PanelFormulario(QWidget):
         ind = self._indice_actual()
         sen = self._sensor_actual()
         descriptor = self.selector_aoi.descriptor()
-        if ind is None:
-            self._error_receta = "Elegí al menos un índice."
+        if not self._sel:
+            self._error_receta = ("Elegí al menos un derivado de elevación." if self._es_elev()
+                                  else "Elegí al menos un índice.")
             return None
         if sen is None or descriptor is None:
             return None
@@ -588,6 +758,20 @@ class PanelFormulario(QWidget):
             return None
 
     def _armar_receta(self, sen, geometria: dict, tabla: bool) -> Receta:
+        if self._es_elev():
+            return Receta(
+                indices=self.indices_seleccionados(),             # derivados, en orden de tildado
+                sensor=sen.id,                                    # id del DEM ("GLO30" | "SRTM")
+                geometria=geometria,
+                fecha_inicio="", fecha_fin="",                    # el DEM no usa fechas
+                mascara_nubes=False, composicion=Composicion.MOSAICO,
+                salida=self.combo_salida.currentData(),
+                escala=self.spin_escala.value(),
+                max_nubes_pct=None,
+                producto=self.producto_actual(),
+                features=self._features_aoi if tabla else None,
+                fuente=elev.FUENTE_ELEVACION,
+            )
         return Receta(
             indices=self.indices_seleccionados(),                 # strings, no objetos Indice; [0] = principal
             sensor=sen.collection_id,                             # string, no el objeto Sensor
@@ -615,6 +799,8 @@ class PanelFormulario(QWidget):
         tabla necesita un AOI-archivo con polígonos: si el cargado no los tiene (bbox, dibujo o
         archivo ausente) avisa y queda como imagen."""
         r = cargada.receta
+        if elev.es_elevacion(r.fuente):
+            return self._cargar_receta_elevacion(cargada)
         cat = catalogo.cargar_catalogo()
         desconocidos = [i for i in r.indices if i not in cat]
         if desconocidos:
@@ -623,6 +809,12 @@ class PanelFormulario(QWidget):
         if r.sensor not in ids:
             raise ValueError(
                 f"El sensor '{r.sensor}' no existe o no es compatible con {', '.join(r.indices)}.")
+        if self._es_elev():              # receta espectral sobre el modo elevación: volver al espectral
+            self.blockSignals(True)
+            try:
+                self._aplicar_fuente(elev.FUENTE_ESPECTRAL)
+            finally:
+                self.blockSignals(False)
         self._limpiar_filtro_indices()   # un filtro activo no debe ocultar el índice a cargar
         avisos: list[str] = []
         idx_prod = self.combo_producto.findData(r.producto)
@@ -675,28 +867,65 @@ class PanelFormulario(QWidget):
             self._escala_manual = True    # lo cargado no lo pisa el default por sensor
             self.panel_params.set_valores(r.parametros)
 
-            d = cargada.descriptor_aoi
-            tipo = d.get("tipo") if d else None
-            features_embebidas = None
-            if tipo in {"bbox", "geojson-dict"} or (
-                    tipo in {"shapefile", "geojson"} and d.get("ruta") and Path(d["ruta"]).exists()):
-                self.selector_aoi.set_descriptor(d)
-            else:
-                motivo = (f"No se encontró {d['ruta']}" if d and d.get("ruta")
-                          else "La receta no traía descriptor de zona")
-                avisos.append(f"{motivo}: se cargó la geometría embebida como zona dibujada.")
-                self.selector_aoi.set_descriptor({"tipo": "geojson-dict", "geojson": r.geometria})
-                features_embebidas = r.features   # D1: la tabla sobrevive sin el archivo original
-            self._cargando = False
-            self._features_aoi = (features_embebidas if features_embebidas is not None
-                                  else self._leer_features())
-            if not self._actualizar_habilitacion_tabla():
-                avisos.append(
-                    "La tabla por polígono necesita un shapefile o GeoJSON con polígonos: "
-                    "se cargó como imagen.")
+            self._aplicar_aoi_cargado(cargada, avisos)
         finally:
             self._cargando = False
             self.combo_sensor.blockSignals(False)
+            self.blockSignals(False)
+        self.cambiado.emit()
+        return avisos
+
+    def _aplicar_aoi_cargado(self, cargada, avisos: list[str]) -> None:
+        """Vuelca el AOI de una receta cargada (o su geometría embebida si el archivo no está)
+        y recalcula features y habilitación de la tabla. Llamar con `_cargando` en True."""
+        r = cargada.receta
+        d = cargada.descriptor_aoi
+        tipo = d.get("tipo") if d else None
+        features_embebidas = None
+        if tipo in {"bbox", "geojson-dict"} or (
+                tipo in {"shapefile", "geojson"} and d.get("ruta") and Path(d["ruta"]).exists()):
+            self.selector_aoi.set_descriptor(d)
+        else:
+            motivo = (f"No se encontró {d['ruta']}" if d and d.get("ruta")
+                      else "La receta no traía descriptor de zona")
+            avisos.append(f"{motivo}: se cargó la geometría embebida como zona dibujada.")
+            self.selector_aoi.set_descriptor({"tipo": "geojson-dict", "geojson": r.geometria})
+            features_embebidas = r.features   # D1: la tabla sobrevive sin el archivo original
+        self._cargando = False
+        self._features_aoi = (features_embebidas if features_embebidas is not None
+                              else self._leer_features())
+        if not self._actualizar_habilitacion_tabla():
+            avisos.append(
+                "La tabla por polígono necesita un shapefile o GeoJSON con polígonos: "
+                "se cargó como imagen.")
+
+    def _cargar_receta_elevacion(self, cargada) -> list[str]:
+        """`cargar_receta` para `fuente == "elevacion"`: pasa al modo elevación (si no estaba) y vuelca
+        DEM, derivados, producto, salida, escala y AOI. Un `cambiado` al final."""
+        r = cargada.receta
+        avisos: list[str] = []
+        self.blockSignals(True)
+        self._cargando = True
+        try:
+            self._aplicar_fuente(elev.FUENTE_ELEVACION)
+            self._sel = list(r.indices)
+            self._dem_id = r.sensor
+            self._poblar_combo_dem()
+            self._estados_lista()
+            self._on_sensor()
+            idx_sal = self.combo_salida.findData(r.salida.value)
+            if idx_sal >= 0 and self.combo_salida.model().item(idx_sal).isEnabled():
+                self.combo_salida.setCurrentIndex(idx_sal)
+            else:
+                avisos.append(f"La salida '{r.salida.value}' no está disponible: se dejó la actual.")
+            self.combo_producto.setCurrentIndex(self.combo_producto.findData(r.producto))
+            self.spin_escala.setValue(r.escala)
+            if self.spin_escala.value() != r.escala:
+                avisos.append(f"Escala {r.escala} m fuera de rango: se ajustó a {self.spin_escala.value()} m.")
+            self._escala_manual = True
+            self._aplicar_aoi_cargado(cargada, avisos)
+        finally:
+            self._cargando = False
             self.blockSignals(False)
         self.cambiado.emit()
         return avisos

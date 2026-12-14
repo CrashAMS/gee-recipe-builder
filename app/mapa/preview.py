@@ -32,12 +32,21 @@ PALETAS: dict[str, list[str]] = {
     "genérica": ["440154", "3B528B", "21908C", "5DC863", "FDE725"],
     # ColorBrewer RdYlGn (7 clases, divergente): rojo = bajo, verde = alto.
     "RdYlGn": ["D73027", "FC8D59", "FEE08B", "FFFFBF", "D9EF8B", "91CF60", "1A9850"],
+    # Hipsométrica (elevación): verde (bajo) → amarillo → marrón → blanco (alto).
+    "terreno": ["2E7D32", "8BC34A", "F2E08A", "C8A15A", "8D6E4B", "6D4C41", "FFFFFF"],
+    "grises": ["000000", "FFFFFF"],   # sombreado del relieve
 }
 _ETIQUETA_PALETA = {"RdYlGn": "Rojo-amarillo-verde"}
 PALETA_GENERICA = "genérica"
 _PALETA_POR_DOMINIO = {
     "vegetation": "vegetación", "water": "agua", "burn": "quemado",
     "soil": "suelo", "snow": "nieve",
+}
+# Paleta default por derivado de elevación. No hay paleta circular en el selector:
+# la orientación usa la genérica.
+_PALETA_POR_DERIVADO = {
+    "elevacion": "terreno", "pendiente": "suelo",
+    "orientacion": PALETA_GENERICA, "sombreado": "grises",
 }
 
 
@@ -58,6 +67,11 @@ def etiqueta_paleta(nombre: str) -> str:
 def paleta_por_dominio(dominio: str | None) -> str:
     """Nombre de la paleta default para un `application_domain`; genérica si no hay una."""
     return _PALETA_POR_DOMINIO.get(dominio or "", PALETA_GENERICA)
+
+
+def paleta_por_derivado(derivado: str | None) -> str:
+    """Nombre de la paleta default para un derivado de elevación; genérica si no hay una."""
+    return _PALETA_POR_DERIVADO.get(derivado or "", PALETA_GENERICA)
 
 
 def vis_para_leyenda(vis: dict) -> dict:

@@ -80,7 +80,7 @@ class ChipsIndices(QWidget):
         self._vacio.setWordWrap(True)
         self._chips: list[QPushButton] = []
 
-    def set_indices(self, indices: list[str]) -> None:
+    def set_indices(self, indices: list[str], con_principal: bool = True) -> None:
         for c in self._chips:
             self._flujo.removeWidget(c)
             c.hide()             # deleteLater espera al event loop: sin esto se ve un frame encimado
@@ -95,10 +95,10 @@ class ChipsIndices(QWidget):
         for pos, sn in enumerate(indices):
             chip = QPushButton(f"{sn}  ✕", self)
             chip.setProperty("rol", "chip")
-            chip.setProperty("principal", pos == 0)
+            chip.setProperty("principal", con_principal and pos == 0)
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
             chip.setToolTip(
-                ("Principal: define sensor y parámetros. " if pos == 0 else "") + "Clic para quitar")
+                ("Principal: define sensor y parámetros. " if con_principal and pos == 0 else "") + "Clic para quitar")
             chip.clicked.connect(lambda _=False, s=sn: self.quitar.emit(s))
             # Sin pulir, sizeHint no incluye padding/fuente del QSS y los chips se pisan.
             chip.ensurePolished()

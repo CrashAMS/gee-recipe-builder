@@ -33,7 +33,7 @@ class Encabezado(QWidget):
         textos.setSpacing(0)
         titulo = QLabel("GEE Recipe Builder")
         titulo.setObjectName("tituloApp")
-        subtitulo = QLabel("Recetas de índices espectrales para Google Earth Engine")
+        subtitulo = QLabel("Recetas de índices espectrales y elevación para Google Earth Engine")
         subtitulo.setObjectName("subtituloApp")
         textos.addWidget(titulo)
         textos.addWidget(subtitulo)
