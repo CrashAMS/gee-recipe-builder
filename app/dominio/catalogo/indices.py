@@ -122,17 +122,79 @@ def listar_dominios() -> list[str]:
     return sorted(doms, key=lambda d: _norm(etiqueta_dominio(d)))
 
 
+# Sinónimos (castellano/inglés) -> dominio del catálogo. Tabla propia, sin tocar el vendor.
+# ASIGNACIÓN DEL PROYECTO (no sale de una fuente): vocabulario de uso común en campo.
+_SINONIMOS_DOMINIO: dict[str, str] = {
+    "incendio": "burn", "severidad": "burn", "fuego": "burn", "quema": "burn", "quemado": "burn", "fire": "burn",
+    "burn": "burn", "cicatriz": "burn",
+    "laguna": "water", "lago": "water", "rio": "water", "humedal": "water", "agua": "water",
+    "water": "water", "inundacion": "water", "embalse": "water",
+    "vegetacion": "vegetation", "cultivo": "vegetation", "bosque": "vegetation",
+    "monte": "vegetation", "pastizal": "vegetation", "vegetation": "vegetation", "crop": "vegetation",
+    "nieve": "snow", "hielo": "snow", "snow": "snow", "ice": "snow",
+    "suelo": "soil", "soil": "soil", "tierra": "soil",
+    "urbano": "urban", "ciudad": "urban", "urban": "urban", "construccion": "urban",
+    "nube": "clouds", "clouds": "clouds",
+}
+
+# ASIGNACIÓN DEL PROYECTO (no sale de una fuente): índices del dominio "burn" donde un valor ALTO
+# significa quemado (el resto, como NBR, tiene alto = vegetación sana). Su paleta va invertida
+# para que quemado siempre se vea marrón/negro-rojizo y no verde.
+POLARIDAD_INVERTIDA: frozenset[str] = frozenset(
+    {"BAI", "BAIM", "BAIS2", "MIRBI", "NBRSWIR", "NBRplus"})
+
+# ASIGNACIÓN DEL PROYECTO (no sale de una fuente): índices de uso frecuente por dominio,
+# marcados con ★ y ordenados primero cuando hay búsqueda o dominio elegido.
+ESTANDAR_POR_DOMINIO: dict[str, tuple[str, ...]] = {
+    "vegetation": ("NDVI", "EVI", "SAVI"), "water": ("NDWI", "MNDWI"),
+    "burn": ("NBR", "BAI"), "snow": ("NDSI",), "urban": ("NDBI",),
+}
+_ESTANDAR = {sn: i for ds in ESTANDAR_POR_DOMINIO.values() for i, sn in enumerate(ds)}
+TIP_ESTANDAR = "De uso frecuente"
+
+# Siglas de banda en castellano (símbolos de bands.json de ASI; la traducción es del proyecto).
+SIGLAS_BANDA: dict[str, str] = {
+    "A": "aerosoles/costa", "B": "azul", "G": "verde", "R": "rojo", "N": "infrarrojo cercano",
+    "N2": "infrarrojo cercano 2", "RE1": "borde rojo 1", "RE2": "borde rojo 2",
+    "RE3": "borde rojo 3", "S1": "infrarrojo de onda corta 1", "S2": "infrarrojo de onda corta 2",
+    "T": "térmico", "T1": "térmico 1", "T2": "térmico 2", "WV": "vapor de agua",
+    "Y": "amarillo", "G1": "verde 1",
+}
+
+
+def es_estandar(short_name: str) -> bool:
+    return short_name in _ESTANDAR
+
+
+def explicar_siglas(ind: Indice) -> str:
+    """Una línea con las siglas de banda usadas en la fórmula del índice ("" si ninguna)."""
+    import re
+    usadas = []
+    for tok in re.findall(r"[A-Za-z][A-Za-z0-9]*", ind.formula):
+        if tok in SIGLAS_BANDA and tok not in usadas:
+            usadas.append(tok)
+    return "; ".join(f"{t} = {SIGLAS_BANDA[t]}" for t in usadas)
+
+
 def buscar(texto: str = "", dominio: str | None = None) -> list[Indice]:
-    """Índices cuyo texto matchea `short_name`, `long_name` o la etiqueta ES del dominio
-    (insensible a mayúsculas y acentos), opcionalmente restringidos a un `dominio`.
-    Sin texto ni dominio devuelve todo el catálogo."""
+    """Índices cuyo texto matchea `short_name`, `long_name`, la etiqueta ES del dominio o un
+    sinónimo (castellano/inglés) de dominio, insensible a mayúsculas y acentos, opcionalmente
+    restringidos a un `dominio`. Sin texto ni dominio devuelve todo el catálogo; con alguno de
+    los dos, los índices de uso frecuente (★) van primero."""
     t = _norm(texto.strip())
+    # Un sinónimo matchea si el texto es prefijo de alguna de sus palabras: "veg" sí,
+    # "cion" (que está dentro de "vegetacion") no.
+    doms_sin = {d for k, d in _SINONIMOS_DOMINIO.items()
+                if len(t) >= 3 and any(w.startswith(t) for w in k.split())}
     salida = []
     for i in cargar_catalogo().values():
         if dominio and i.application_domain != dominio:
             continue
         if t and not (t in _norm(i.short_name) or t in _norm(i.long_name)
-                      or t in _norm(etiqueta_dominio(i.application_domain))):
+                      or t in _norm(etiqueta_dominio(i.application_domain))
+                      or i.application_domain in doms_sin):
             continue
         salida.append(i)
+    if t or dominio:
+        salida.sort(key=lambda i: (0, _ESTANDAR[i.short_name]) if i.short_name in _ESTANDAR else (1, 0))
     return salida

@@ -64,6 +64,14 @@ class WidgetMapa(QWidget):
         self._view.page().runJavaScript(
             f"cargarPreview({json.dumps(url_format)}, {json.dumps(vis_leyenda)});")
 
+    def mostrar_bbox(self, oeste: float, sur: float, este: float, norte: float) -> None:
+        """Dibuja el rectángulo de coordenadas ingresadas a mano y centra el mapa en él."""
+        self._view.page().runJavaScript(
+            f"mostrarBBox({float(oeste)!r}, {float(sur)!r}, {float(este)!r}, {float(norte)!r});")
+
+    def limpiar_bbox(self) -> None:
+        self._view.page().runJavaScript("limpiarBBox();")
+
     def limpiar_preview(self) -> None:
         self._view.page().runJavaScript("limpiarPreview();")
 

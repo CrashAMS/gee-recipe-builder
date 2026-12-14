@@ -26,7 +26,10 @@ _ESCALA_STRETCH_M = 100
 PALETAS: dict[str, list[str]] = {
     "vegetación": ["FFFFFF", "CE7E45", "FCD163", "66A000", "207401", "056201", "011301"],
     "agua": ["FFFFFF", "C6DBEF", "6BAED6", "2171B5", "08306B"],
-    "quemado": ["FFFFB2", "FECC5C", "FD8D3C", "E31A1C", "800026"],
+    # NBR y afines: alto = vegetación sana (verde), bajo = quemado (marrón / negro-rojizo).
+    "quemado": ["3B0F0A", "8C2D04", "D98C3F", "F6E7A0", "A6D96A", "41AB5D", "006D2C"],
+    # Mismo "quemado" a la inversa, para índices donde alto = quemado (BAI, MIRBI...).
+    "quemado (invertida)": ["006D2C", "41AB5D", "A6D96A", "F6E7A0", "D98C3F", "8C2D04", "3B0F0A"],
     "suelo": ["FFF7EC", "FDD49E", "FC8D59", "B30000", "7F2704"],
     "nieve": ["000000", "3182BD", "9ECAE1", "DEEBF7", "FFFFFF"],
     "genérica": ["440154", "3B528B", "21908C", "5DC863", "FDE725"],
@@ -67,6 +70,14 @@ def etiqueta_paleta(nombre: str) -> str:
 def paleta_por_dominio(dominio: str | None) -> str:
     """Nombre de la paleta default para un `application_domain`; genérica si no hay una."""
     return _PALETA_POR_DOMINIO.get(dominio or "", PALETA_GENERICA)
+
+
+def paleta_por_indice(short_name: str, dominio: str | None) -> str:
+    """Paleta default de un índice: la de su dominio, invertida si alto = quemado."""
+    from app.dominio.catalogo.indices import POLARIDAD_INVERTIDA
+    if dominio == "burn" and short_name in POLARIDAD_INVERTIDA:
+        return "quemado (invertida)"
+    return paleta_por_dominio(dominio)
 
 
 def paleta_por_derivado(derivado: str | None) -> str:

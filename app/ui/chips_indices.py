@@ -75,12 +75,13 @@ class ChipsIndices(QWidget):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         self._flujo = _FlowLayout(self)
-        self._vacio = QLabel("Ningún índice elegido: tildá al menos uno en la lista")
+        self._vacio = QLabel("Buscá y tildá uno o más índices (ej. NDVI)")
         self._vacio.setProperty("rol", "ayuda")
         self._vacio.setWordWrap(True)
         self._chips: list[QPushButton] = []
 
-    def set_indices(self, indices: list[str], con_principal: bool = True) -> None:
+    def set_indices(self, indices: list[str], con_principal: bool = True,
+                    rotulos: dict[str, str] | None = None) -> None:
         for c in self._chips:
             self._flujo.removeWidget(c)
             c.hide()             # deleteLater espera al event loop: sin esto se ve un frame encimado
@@ -93,7 +94,8 @@ class ChipsIndices(QWidget):
             self._flujo.addWidget(self._vacio)
             self._vacio.show()
         for pos, sn in enumerate(indices):
-            chip = QPushButton(f"{sn}  ✕", self)
+            chip = QPushButton(f"{(rotulos or {}).get(sn, sn)}  ✕", self)
+            chip.setProperty("sn", sn)
             chip.setProperty("rol", "chip")
             chip.setProperty("principal", con_principal and pos == 0)
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -122,7 +124,7 @@ class ChipsIndices(QWidget):
 
     def textos(self) -> list[str]:
         """Texto de índice de cada chip, en orden (para tests y verificación)."""
-        return [c.text().replace("✕", "").strip() for c in self._chips]
+        return [c.property("sn") for c in self._chips]
 
     def chip(self, sn: str) -> QPushButton | None:
-        return next((c for c in self._chips if c.text().replace("✕", "").strip() == sn), None)
+        return next((c for c in self._chips if c.property("sn") == sn), None)

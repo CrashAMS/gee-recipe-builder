@@ -17,6 +17,7 @@ from app.dominio.catalogo.indices import cargar_catalogo
 from app.dominio.compilador.base import geojson_js, prop_nubes_filtro, reductor
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.errores import MascaraNoDisponibleJS
+from app.dominio.compilador import comentarios as _c
 
 # --- Máscara de nubes por collection ID (ee_extra.QA.clouds.maskClouds, lookup). ---
 # Cubre los 32 IDs con soporta_mascara=True de sensores.py. Defaults de
@@ -268,23 +269,37 @@ def _banda(bandas: tuple[str, ...]) -> str:
     return "img.select([" + ", ".join(f"'{b}'" for b in bandas) + "])"
 
 
+def _mapa(plan: PlanCompilacion, imagen: str, banda: str) -> list[str]:
+    """Muestra el resultado en el mapa del Code Editor: primer índice con paleta y rango por dominio."""
+    mn, mx, paleta = _c.vis_params(plan, banda)
+    pal = "[" + ", ".join(f"'{h}'" for h in paleta) + "]"
+    return [f"// {_c.texto_mapa(plan)}",
+            "// min y max fijan el rango de colores.",
+            "Map.centerObject(aoi);",
+            f"Map.addLayer({imagen}, {{min: {mn}, max: {mx}, palette: {pal}}}, '{banda}');"]
+
+
 def _cola_salida(plan: PlanCompilacion) -> list[str]:
     s = plan.paso(TipoPaso.SALIDA)
     banda = _banda(s.bandas)
+    mapa = _mapa(plan, _banda(s.bandas[:1]), s.bandas[0])   # solo el primer índice
     if s.tipo is Salida.DESCARGA:
-        return [f"var url = {banda}.getDownloadURL("
-                f"{{scale: {s.escala_m}, region: aoi, format: 'GEO_TIFF'}});", "print(url);"]
+        return mapa + ["// Salida: link de descarga directa (GeoTIFF, hasta ~32 MB). Aparece en la consola; para",
+                       "// una zona más grande usá la salida a Drive o subí la escala (más metros por píxel).",
+                       f"var url = {banda}.getDownloadURL("
+                       f"{{scale: {s.escala_m}, region: aoi, format: 'GEO_TIFF'}});", "print(url);"]
     if s.tipo is Salida.DRIVE:
-        return [f"Export.image.toDrive({{image: {banda}, region: aoi, "
-                f"scale: {s.escala_m}, description: '{s.descripcion}'}});"]
-    # Preview muestra solo el primer índice (F7 decide qué banda previsualizar).
-    return [f"Map.addLayer({_banda(s.bandas[:1])}, {{}}, '{s.bandas[0]}');", "Map.centerObject(aoi);"]
+        return mapa + ["// Salida: crea una tarea de exportación a Google Drive. Después de Run, andá a la",
+                       "// pestaña Tasks (arriba a la derecha) y apretá Run en la tarea.",
+                       f"Export.image.toDrive({{image: {banda}, region: aoi, "
+                       f"scale: {s.escala_m}, description: '{s.descripcion}'}});"]
+    return mapa
 
 
-def _serie(s: Serie) -> list[str]:
+def _serie(s: Serie, plan: PlanCompilacion) -> list[str]:
     """Serie temporal (F8): períodos literales del generador -> FeatureCollection con las
     columnas del CSV de la app, impresa y graficada (`ui.Chart.feature.byFeature`)."""
-    lineas = ["var periodos = ["]
+    lineas = [f"// {_c.BLOQUES['serie']}", "var periodos = ["]
     lineas += [f"  [{js_str(ini)}, {js_str(fin)}]," for ini, fin in s.periodos]
     lineas[-1] = lineas[-1].rstrip(",")
     bandas = "[" + ", ".join(js_str(i) for i in s.indices) + "]"
@@ -309,14 +324,16 @@ def _serie(s: Serie) -> list[str]:
         "print(serie);",
         f"print(ui.Chart.feature.byFeature(serie, 'periodo_inicio', {columnas}));",
     ]
-    return lineas
+    comp = f"col.{reductor(s.reductor)}"
+    return lineas + _mapa(plan, f"{comp}.select('{s.indices[0]}')", s.indices[0])
 
 
-def _tabla(t: Tabla) -> list[str]:
+def _tabla(t: Tabla, plan: PlanCompilacion) -> list[str]:
     """Tabla por polígono (F9): un `reduceRegions` por índice encadenado sobre la FC, `select`
     sin geometría y cierre según rama (local: print · drive: Export.table.toDrive)."""
     columnas = "[" + ", ".join(js_str(c) for c in t.columnas) + "]"
-    lineas = [f"var poligonos = ee.FeatureCollection({geojson_js(t.poligonos)});", "var tabla = poligonos;"]
+    lineas = [f"// {_c.BLOQUES['tabla']}",
+              f"var poligonos = ee.FeatureCollection({geojson_js(t.poligonos)});", "var tabla = poligonos;"]
     for i in t.indices:
         r = reducer_tabla_js(i)
         lineas += [f"tabla = img.select({js_str(i)}).reduceRegions({{",
@@ -325,11 +342,14 @@ def _tabla(t: Tabla) -> list[str]:
         lineas += [f"  {x}" for x in r[1:-1]]
         lineas += [f"  {r[-1]},", f"  scale: {t.escala_m}", "});"]
     lineas.append(f"tabla = tabla.select({columnas}, null, false);")
+    lineas += _mapa(plan, f"img.select({js_str(t.indices[0])})", t.indices[0])
     if t.rama == "local":
-        lineas.append("print(tabla);")
+        lineas += ["// Salida: la tabla se imprime en la consola del Code Editor.", "print(tabla);"]
     else:
-        lineas.append(f"Export.table.toDrive({{collection: tabla, description: {js_str(t.descripcion)}, "
-                      f"fileFormat: 'CSV', selectors: {columnas}}});")
+        lineas += ["// Salida: crea una tarea de exportación (CSV a Drive). Después de Run, andá a la",
+                   "// pestaña Tasks y apretá Run en la tarea.",
+                   f"Export.table.toDrive({{collection: tabla, description: {js_str(t.descripcion)}, "
+                   f"fileFormat: 'CSV', selectors: {columnas}}});"]
     return lineas
 
 
@@ -338,9 +358,10 @@ def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
     fuente = plan.paso(TipoPaso.FUENTE)
     terreno = plan.paso(TipoPaso.TERRENO)
     dem = _elev.DEMS[terreno.dem]
-    lineas = [f"var aoi = ee.Geometry({geojson_js(fuente.geometria)});"]
+    lineas = [f"// {_c.comentario_aoi(fuente.geometria)}",
+              f"var aoi = ee.Geometry({geojson_js(fuente.geometria)});"]
     if dem.es_coleccion:
-        lineas += [f"// {dem.rotulo}: mosaico de tiles sobre el AOI",
+        lineas += [f"// {dem.rotulo}: mosaico de tiles sobre la zona de estudio",
                    f"var tiles = ee.ImageCollection('{dem.id_gee}');",
                    f"var dem = tiles.filterBounds(aoi).select('{dem.banda}').mosaic()",
                    "  .setDefaultProjection(tiles.first().select('" + dem.banda + "').projection());"]
@@ -352,15 +373,21 @@ def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
     dest = ", ".join(f"'{b}'" for b in _elev.BANDAS_DERIVADOS)
     sel = ", ".join(f"'{b}'" for b in terreno.derivados)
     cuerpo = [
-        "// Derivados de terreno (ee.Terrain), con nombres de banda en español",
+        "// Derivados de terreno (ee.Terrain), con nombres de banda en español. Para otro derivado,",
+        "// editá la lista de bandas de select.",
         "var terreno = ee.Terrain.products(dem)",
         f"  .select([{orig}], [{dest}]);",
         f"var img = terreno.select([{sel}]).clip(aoi);"]
-    segs: list[Segmento] = [((TipoPaso.FUENTE,), lineas), ((TipoPaso.TERRENO,), cuerpo)]
+    segs: list[Segmento] = [((), _encabezado(plan)), ((TipoPaso.FUENTE,), lineas), ((TipoPaso.TERRENO,), cuerpo)]
     tabla = plan.paso(TipoPaso.TABLA)
-    segs.append(((TipoPaso.TABLA,), _tabla(tabla)) if tabla
+    segs.append(((TipoPaso.TABLA,), _tabla(tabla, plan)) if tabla
                 else ((TipoPaso.SALIDA,), _cola_salida(plan)))
     return segs
+
+
+def _encabezado(plan: PlanCompilacion) -> list[str]:
+    return (["// Generado con GEE Recipe Builder. Pegalo en https://code.earthengine.google.com y apretá Run."]
+            + [f"// {l}" for l in _c.resumen(plan)] + [""])
 
 
 def segmentos(plan: PlanCompilacion) -> list[Segmento]:
@@ -377,25 +404,30 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
     indices = plan.paso(TipoPaso.INDICES)
 
     # Preámbulo: lee el plan antes de renderizar pasos (require, def máscara, def escala).
-    preambulo = ["var spectral = require('users/dmlmont/spectral:spectral');"]
+    preambulo = _encabezado(plan) + [
+        "// Biblioteca pública de índices espectrales (spectral); no hay que instalar nada.",
+        "var spectral = require('users/dmlmont/spectral:spectral');"]
     fn_mascara = None
     if mascara:
         fn_mascara = MASCARA_JS.get(mascara.coleccion)
         if fn_mascara is None:
             raise MascaraNoDisponibleJS(mascara.coleccion)
-        preambulo.append(_DEFS_MASCARA[fn_mascara])
+        preambulo += ["// Función de máscara de nubes y sombras (se aplica más abajo).", _DEFS_MASCARA[fn_mascara]]
     fn_escala = ESCALA_JS.get(escala.coleccion)
     if fn_escala:
-        preambulo.append(_DEFS_ESCALA[fn_escala])
+        preambulo += ["// Función que pasa los valores crudos a reflectancia/temperatura real.", _DEFS_ESCALA[fn_escala]]
     segs: list[Segmento] = [((), preambulo)]
 
     # Fuente + fechas + nubes son una sola cadena: el `;` va en el último filtro.
     filtro_fecha = f"  .filterDate('{fechas.inicio}', '{fechas.fin}')"
-    cadena = [f"var aoi = ee.Geometry({geojson_js(fuente.geometria)});",
+    cadena = [f"// {_c.comentario_aoi(fuente.geometria)}",
+              f"var aoi = ee.Geometry({geojson_js(fuente.geometria)});",
+              f"// {_c.BLOQUES['coleccion']}",
               f"var col = ee.ImageCollection('{fuente.coleccion}')",
               "  .filterBounds(aoi)"]
     if nubes:
-        cadena += [filtro_fecha, f"  .filter(ee.Filter.lt('{nubes.propiedad}', {nubes.umbral}));"]
+        cadena += [filtro_fecha, f"  .filter(ee.Filter.lt('{nubes.propiedad}', {nubes.umbral}));  "
+                                 f"// {_c.BLOQUES['nubes']}"]
         segs.append(((TipoPaso.FUENTE, TipoPaso.FILTRO_FECHAS, TipoPaso.FILTRO_NUBES), cadena))
     else:
         cadena.append(filtro_fecha + ";")
@@ -403,26 +435,27 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
 
     if mascara:
         if fn_mascara in _MASCARAS_NIVEL_COLECCION:
-            segs.append(((TipoPaso.MASCARA,), [f"col = {fn_mascara}(col);"]))
+            segs.append(((TipoPaso.MASCARA,), [f"// {_c.BLOQUES['mascara']}", f"col = {fn_mascara}(col);"]))
         else:
-            segs.append(((TipoPaso.MASCARA,), [f"col = col.map({fn_mascara});"]))
+            segs.append(((TipoPaso.MASCARA,), [f"// {_c.BLOQUES['mascara']}", f"col = col.map({fn_mascara});"]))
     # Escala sin función JS (ESCALA_JS[id] is None): el paso existe, sin texto.
-    segs.append(((TipoPaso.ESCALA,), [f"col = col.map({fn_escala});"] if fn_escala else []))
+    segs.append(((TipoPaso.ESCALA,), [f"// {_c.BLOQUES['escala']}", f"col = col.map({fn_escala});"] if fn_escala else []))
     nombres = ", ".join(f"'{n}'" for n in indices.nombres)
     params = _params_banda_js(fuente.coleccion, indices.nombres, indices.parametros)
     segs.append(((TipoPaso.INDICES,),
-                 ["col = col.map(function(img){",
+                 [f"// {_c.BLOQUES['indices']}", "col = col.map(function(img){",
                   f"  return spectral.computeIndex(img, [{nombres}], {params});",
                   "});"]))
     serie = plan.paso(TipoPaso.SERIE)
     if serie:
-        segs.append(((TipoPaso.SERIE,), _serie(serie)))
+        segs.append(((TipoPaso.SERIE,), _serie(serie, plan)))
         return segs
     segs.append(((TipoPaso.REDUCTOR,),
-                 [f"var img = col.{reductor(plan.paso(TipoPaso.REDUCTOR).composicion)}.clip(aoi);"]))
+                 [f"// {_c.BLOQUES['composicion']}",
+                  f"var img = col.{reductor(plan.paso(TipoPaso.REDUCTOR).composicion)}.clip(aoi);"]))
     tabla = plan.paso(TipoPaso.TABLA)
     if tabla:
-        segs.append(((TipoPaso.TABLA,), _tabla(tabla)))
+        segs.append(((TipoPaso.TABLA,), _tabla(tabla, plan)))
         return segs
     segs.append(((TipoPaso.SALIDA,), _cola_salida(plan)))
     return segs

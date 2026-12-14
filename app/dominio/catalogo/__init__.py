@@ -2,8 +2,12 @@
 from app.dominio.catalogo.indices import (
     cargar_catalogo, sensores_de_indice, Indice, ParametroAjustable,
     buscar, listar_dominios, etiqueta_dominio, ETIQUETAS_DOMINIO,
+    es_estandar, explicar_siglas, TIP_ESTANDAR,
 )
-from app.dominio.catalogo.sensores import PERFILES, sensores_con_mascara, PerfilSensor
+from app.dominio.catalogo.sensores import (
+    PERFILES, sensores_con_mascara, PerfilSensor, equivalente_vigente, es_deprecada,
+    ofrecibles, elegir_default, tooltip_sensor,
+)
 
 
 def listar_indices() -> list[Indice]:
@@ -28,6 +32,12 @@ def sensores_para_indices(indices: list[str]) -> list[PerfilSensor]:
             raise KeyError(f"Índice '{sn}' no existe en el catálogo")
     comunes = set.intersection(*(set(sensores_de_indice(sn)) for sn in indices))
     return [s for s in sensores_para(indices[0]) if s.collection_id in comunes]
+
+
+def sensores_ofrecidos(indices: list[str]) -> list[PerfilSensor]:
+    """Lo que ofrece la UI: `sensores_para_indices` sin colecciones deprecadas y ordenado
+    (S2 SR, Landsat 9/8/7/5/4, MODIS)."""
+    return ofrecibles(sensores_para_indices(indices))
 
 
 def soporta_mascara(collection_id: str) -> bool:

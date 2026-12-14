@@ -19,3 +19,10 @@ def solo(form, sn):
     for s in form.indices_seleccionados():
         form._cambiar_seleccion(s, False)
     tildar(form, sn)
+
+
+def indice_inicial(ventana_o_form, sn="AFRI1600"):
+    """La app arranca sin índice (pulido F1): los tests que asumían uno lo tildan con esto."""
+    form = getattr(ventana_o_form, "form", ventana_o_form)
+    if not form.indices_seleccionados():
+        tildar(form, sn)

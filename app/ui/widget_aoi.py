@@ -8,10 +8,38 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+_LIM_SPIN = 9999.0   # los spins no recortan: el valor fuera de rango se avisa, no se corrige en silencio
+
+
+def _num(x: float, dec: int = 1) -> str:
+    """Número con coma decimal y punto de miles (formato de la UI en español)."""
+    return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def resumen_bbox(oeste: float, sur: float, este: float, norte: float) -> str:
+    """"Centro: 38,1° S · 62,0° O — ≈ 150 km²" (área aproximada de un rectángulo lon/lat)."""
+    import math
+    lat, lon = (sur + norte) / 2, (oeste + este) / 2
+    km_lat = 111.32 * abs(norte - sur)
+    km_lon = 111.32 * math.cos(math.radians(lat)) * abs(este - oeste)
+    area = km_lat * km_lon
+    area_txt = _num(area, 1 if area < 10 else 0)
+    return (f"Centro: {_num(abs(lat))}° {'S' if lat < 0 else 'N'} · "
+            f"{_num(abs(lon))}° {'O' if lon < 0 else 'E'} — ≈ {area_txt} km²")
+
+
+def error_bbox(oeste: float, sur: float, este: float, norte: float) -> str | None:
+    if not (-90 <= sur <= 90 and -90 <= norte <= 90):
+        return "Latitud fuera de rango: Sur y Norte tienen que estar entre -90 y 90."
+    if not (-180 <= oeste <= 180 and -180 <= este <= 180):
+        return "Longitud fuera de rango: Oeste y Este tienen que estar entre -180 y 180."
+    return None
+
 
 class SelectorAOI(QWidget):
     """Arma un descriptor {'tipo': ..., ...}. NO resuelve a ee.Geometry (eso es del ejecutor)."""
     cambiado = Signal()
+    bbox_dibujable = Signal(object)   # (oeste, sur, este, norte) válido con modo coordenadas, o None
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -33,6 +61,7 @@ class SelectorAOI(QWidget):
         self.stack.addWidget(self._pagina_dibujado())
         self.tipo.currentIndexChanged.connect(self.stack.setCurrentIndex)
         self.tipo.currentIndexChanged.connect(self._ajustar_alto_stack)
+        self.tipo.currentIndexChanged.connect(self._actualizar_bbox)
         self.tipo.currentIndexChanged.connect(self.cambiado)
         self._ajustar_alto_stack()
 
@@ -74,18 +103,52 @@ class SelectorAOI(QWidget):
         form.setContentsMargins(0, 0, 0, 0)
         self._bbox: dict[str, QDoubleSpinBox] = {}
         for clave, etiqueta, rango in [
-            ("oeste", "Oeste (lon min)", (-180, 180)),
-            ("sur", "Sur (lat min)", (-90, 90)),
-            ("este", "Este (lon max)", (-180, 180)),
-            ("norte", "Norte (lat max)", (-90, 90)),
+            ("oeste", "Oeste (lon min)", "ej. -62.10"),
+            ("sur", "Sur (lat min)", "ej. -38.20"),
+            ("este", "Este (lon max)", "ej. -61.90"),
+            ("norte", "Norte (lat max)", "ej. -38.00"),
         ]:
             spin = QDoubleSpinBox()
             spin.setDecimals(6)
-            spin.setRange(*rango)
+            spin.setRange(-_LIM_SPIN, _LIM_SPIN)
+            spin.setToolTip(f"Grados decimales ({rango}). Al oeste del meridiano 0 y al sur del ecuador van con signo negativo.")
+            spin.valueChanged.connect(self._actualizar_bbox)   # antes que `cambiado`: el resumen ya está al día
             spin.valueChanged.connect(self.cambiado)
             form.addRow(etiqueta, spin)
             self._bbox[clave] = spin
+        self._lbl_bbox = QLabel()
+        self._lbl_bbox.setWordWrap(True)
+        self._lbl_bbox.setProperty("rol", "ayuda")
+        form.addRow(self._lbl_bbox)
         return w
+
+    def _valores_bbox(self) -> tuple[float, float, float, float]:
+        b = self._bbox
+        return (b["oeste"].value(), b["sur"].value(), b["este"].value(), b["norte"].value())
+
+    def error(self) -> str | None:
+        """Motivo por el que el ingreso manual de coordenadas no es válido (fuera de rango), o None."""
+        if self.tipo.currentIndex() != 2:
+            return None
+        return error_bbox(*self._valores_bbox())
+
+    def _actualizar_bbox(self, *_args) -> None:
+        """Resumen legible / error bajo las coordenadas y rectángulo para el mapa."""
+        if not hasattr(self, "_lbl_bbox"):
+            return
+        o, s, e, n = self._valores_bbox()
+        err = error_bbox(o, s, e, n)
+        if err:
+            texto, dibujable = err, None
+        elif o == e or s == n:
+            texto, dibujable = "", None
+        else:
+            texto, dibujable = resumen_bbox(o, s, e, n), (o, s, e, n)
+        self._lbl_bbox.setText(texto)
+        self._lbl_bbox.setProperty("nivel", "alerta" if err else "")
+        self._lbl_bbox.style().unpolish(self._lbl_bbox)
+        self._lbl_bbox.style().polish(self._lbl_bbox)
+        self.bbox_dibujable.emit(dibujable if self.tipo.currentIndex() == 2 else None)
 
     def _pagina_dibujado(self) -> QWidget:
         w = QWidget()
@@ -109,6 +172,8 @@ class SelectorAOI(QWidget):
             return {"tipo": "geojson", "ruta": ruta} if ruta else None
         if idx == 2:
             b = {k: s.value() for k, s in self._bbox.items()}
+            if error_bbox(b["oeste"], b["sur"], b["este"], b["norte"]):
+                return None  # fuera de rango: el motivo lo da error()
             if b["oeste"] == b["este"] or b["sur"] == b["norte"]:
                 return None  # bbox degenerado
             return {"tipo": "bbox", **b}
@@ -146,7 +211,7 @@ class SelectorAOI(QWidget):
         self._geom_dibujada = geometria
         if geometria is not None:
             tipo = geometria.get("type", "?")
-            self._lbl_dibujado.setText(f"AOI dibujada en el mapa (tipo: {tipo}).")
+            self._lbl_dibujado.setText(f"Zona dibujada en el mapa (tipo: {tipo}).")
             self.tipo.setCurrentIndex(3)  # dispara stack.setCurrentIndex + cambiado
         else:
             self._lbl_dibujado.setText("Ningún polígono dibujado todavía — usá el mapa.")

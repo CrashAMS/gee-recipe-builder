@@ -1,4 +1,4 @@
-let map, bridge = null, capaAOI = null, capaPreview = null, controlLeyenda = null;
+let map, bridge = null, capaAOI = null, capaBBox = null, capaPreview = null, controlLeyenda = null;
 // Opacidad de la capa del preview (0–1). Default 0.85 = `_OPACIDAD_PREVIEW_DEFAULT` de
 // ventana_principal.py; la cambia el slider vía setOpacidadPreview().
 let opacidadPreview = 0.85;
@@ -45,6 +45,18 @@ function emitirAOI(layer) {
 }
 
 // ── Python→JS (via runJavaScript) ──
+// Rectángulo del modo "Bounding box" (ingreso manual): capa aparte de la AOI dibujada.
+function mostrarBBox(oeste, sur, este, norte) {
+  if (!map) return;
+  if (capaBBox) map.removeLayer(capaBBox);
+  const limites = [[sur, oeste], [norte, este]];
+  capaBBox = L.rectangle(limites, { color: '#3388ff', weight: 2, interactive: false }).addTo(map);
+  map.fitBounds(limites, { maxZoom: 14 });
+}
+function limpiarBBox() {
+  if (!map) return;
+  if (capaBBox) { map.removeLayer(capaBBox); capaBBox = null; }
+}
 function cargarPreview(urlFormat, vis) {
   if (!map) return;
   if (capaPreview) map.removeLayer(capaPreview);

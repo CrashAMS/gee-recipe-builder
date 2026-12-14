@@ -1,4 +1,10 @@
+// Generado con GEE Recipe Builder. Pegalo en https://code.earthengine.google.com y apretá Run.
+// Receta: NDVI, EVI con COPERNICUS/S2_SR_HARMONIZED, del 2021-06-01 al 2023-03-01.
+// Composición: media; con máscara de nubes. Salida: serie temporal (tabla y gráfico).
+
+// Biblioteca pública de índices espectrales (spectral); no hay que instalar nada.
 var spectral = require('users/dmlmont/spectral:spectral');
+// Función de máscara de nubes y sombras (se aplica más abajo).
 function maskS2clouds(col){
   var s2Clouds = ee.ImageCollection('COPERNICUS/S2_CLOUD_PROBABILITY');
   var fil = ee.Filter.equals({leftField: 'system:index', rightField: 'system:index'});
@@ -20,17 +26,24 @@ function maskS2clouds(col){
     return img.addBands(isCloudShadow).updateMask(isCloudShadow.not());
   });
 }
+// Función que pasa los valores crudos a reflectancia/temperatura real.
 function escalarS2(img){var b=['B1','B2','B3','B4','B5','B6','B7','B8','B8A','B9','B11','B12'];return img.addBands(img.select(b).multiply(0.0001),null,true);}
+// Zona de estudio: el recuadro de coordenadas (GeoJSON, lon/lat). Para otra zona, reemplazá las coordenadas.
 var aoi = ee.Geometry({"type": "Polygon", "coordinates": [[[-58.5, -34.6], [-58.4, -34.6], [-58.4, -34.5], [-58.5, -34.5], [-58.5, -34.6]]]});
+// Colección de imágenes y período. Para otro período, cambiá las fechas de filterDate.
 var col = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
   .filterBounds(aoi)
   .filterDate('2021-06-01', '2023-03-01')
-  .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 30));
+  .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 30));  // Descarta las escenas con más nubes que el umbral. Para ser más estricto, bajá el número.
+// Máscara de nubes y sombras: deja sin dato los píxeles nublados.
 col = maskS2clouds(col);
+// Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
 col = col.map(escalarS2);
+// Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.map(function(img){
   return spectral.computeIndex(img, ['NDVI', 'EVI'], {'B': img.select('B2'), 'N': img.select('B8'), 'R': img.select('B4')});
 });
+// Serie temporal: un valor medio por período dentro de la zona. Para otros períodos, editá la lista.
 var periodos = [
   ['2021-06-01', '2022-01-01'],
   ['2022-01-01', '2023-01-01'],
@@ -49,3 +62,7 @@ var serie = ee.FeatureCollection(periodos.map(function(p){
 }));
 print(serie);
 print(ui.Chart.feature.byFeature(serie, 'periodo_inicio', ['NDVI_mean', 'EVI_mean']));
+// Muestra el resultado en el mapa. Para ver otro índice, cambiá el nombre de la banda;
+// min y max fijan el rango de colores.
+Map.centerObject(aoi);
+Map.addLayer(col.mean().select('NDVI'), {min: 0, max: 1, palette: ['FFFFFF', 'CE7E45', 'FCD163', '66A000', '207401', '056201', '011301']}, 'NDVI');
