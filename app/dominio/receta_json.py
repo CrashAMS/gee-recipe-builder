@@ -6,12 +6,13 @@ lista a mano: un campo con default agregado después viaja solo, sin tocar este 
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from datetime import date
 from dataclasses import MISSING, dataclass, fields
 from enum import Enum
 
 from app.dominio.errores import RangoFechasInvalido, RecetaJSONInvalida
-from app.dominio.receta import Receta
+from app.dominio.receta import Receta, tolerar_fechas_invertidas
 
 VERSION = 1
 # Campos que el JSON de una receta de elevación no necesita traer.
@@ -87,7 +88,9 @@ def _traducir_indice_legado(datos: dict) -> dict:
     return datos
 
 
-def desde_json(texto: str) -> RecetaCargada:
+def desde_json(texto: str, *, tolerar_fechas: bool = False) -> RecetaCargada:
+    """`tolerar_fechas=True` deja pasar Desde >= Hasta (el formulario muestra el error de fechas
+    en vez de rechazar el archivo); la Receta que se ejecuta nunca se arma con ese estado."""
     try:
         raiz = json.loads(texto)
     except json.JSONDecodeError as e:
@@ -129,7 +132,8 @@ def desde_json(texto: str) -> RecetaCargada:
             raise RecetaJSONInvalida(f"Falta el campo obligatorio '{f.name}' en la receta.")
     _validar_tipos(kwargs)
     try:                      # campos desconocidos del JSON se ignoran (forward-compat)
-        receta = Receta(**kwargs)
+        with (tolerar_fechas_invertidas() if tolerar_fechas else nullcontext()):
+            receta = Receta(**kwargs)
     except (ValueError, TypeError, RangoFechasInvalido) as e:
         raise RecetaJSONInvalida(f"Valor inválido en la receta: {e}") from e
 

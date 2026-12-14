@@ -1,0 +1,119 @@
+"""Textos en castellano que hacen que el script se explique solo (encabezado, comentarios por
+bloque, paleta del mapa). Sin sintaxis de dialecto: cada dialecto antepone su prefijo de comentario."""
+from app.dominio.catalogo import elevacion as _elev
+from app.dominio.catalogo.indices import POLARIDAD_INVERTIDA, cargar_catalogo
+from app.dominio.compilador.plan import PlanCompilacion, TipoPaso
+from app.dominio.receta import Composicion
+from app.dominio.receta import Salida as DestinoSalida
+
+_COMPOSICION = {Composicion.MEDIANA: "mediana", Composicion.MEDIA: "media", Composicion.MAXIMO: "máximo",
+                Composicion.MINIMO: "mínimo", Composicion.MOSAICO: "mosaico"}
+_SALIDA = {DestinoSalida.DESCARGA: "descarga directa (GeoTIFF)", DestinoSalida.DRIVE: "exportación a Google Drive",
+           DestinoSalida.PREVIEW: "vista previa en el mapa"}
+
+# Paletas por defecto del script (asignación del proyecto: espejo simplificado de app/mapa/preview.py,
+# que es UI y el dominio no puede importar). Hex sin '#', formato GEE.
+_PALETAS = {
+    "vegetation": ["FFFFFF", "CE7E45", "FCD163", "66A000", "207401", "056201", "011301"],
+    "water": ["FFFFFF", "C6DBEF", "6BAED6", "2171B5", "08306B"],
+    # NBR y afines: alto = vegetación sana (verde), bajo = quemado (marrón / negro-rojizo).
+    "burn": ["3B0F0A", "8C2D04", "D98C3F", "F6E7A0", "A6D96A", "41AB5D", "006D2C"],
+    "soil": ["FFF7EC", "FDD49E", "FC8D59", "B30000", "7F2704"],
+    "snow": ["000000", "3182BD", "9ECAE1", "DEEBF7", "FFFFFF"],
+}
+_PALETA_GENERICA = ["440154", "3B528B", "21908C", "5DC863", "FDE725"]
+_RANGO = {"vegetation": (0, 1), "water": (-0.5, 1), "burn": (-0.5, 1), "soil": (-0.5, 0.5)}  # resto: (-1, 1)
+_VIS_TERRENO = {
+    "elevacion": (0, 3000, ["2E7D32", "8BC34A", "F2E08A", "C8A15A", "8D6E4B", "6D4C41", "FFFFFF"]),
+    "pendiente": (0, 45, ["FFF7EC", "FDD49E", "FC8D59", "B30000", "7F2704"]),   # secuencial
+    "orientacion": (0, 360, _PALETA_GENERICA),
+    "sombreado": (0, 255, ["000000", "FFFFFF"]),
+}
+
+
+def vis_params(plan: PlanCompilacion, banda: str) -> tuple[float, float, list[str]]:
+    """(min, max, paleta) razonables para previsualizar `banda` (índice o derivado de terreno)."""
+    if plan.paso(TipoPaso.TERRENO):
+        return _VIS_TERRENO.get(banda, (0, 1, _PALETA_GENERICA))
+    ind = cargar_catalogo().get(banda)
+    dom = ind.application_domain if ind else ""
+    mn, mx = _RANGO.get(dom, (-1, 1))
+    paleta = _PALETAS.get(dom, _PALETA_GENERICA)
+    if dom == "burn" and banda in POLARIDAD_INVERTIDA:
+        paleta = paleta[::-1]            # alto = quemado: marrón/negro-rojizo arriba
+    return mn, mx, paleta
+
+
+def _destino(plan: PlanCompilacion) -> str:
+    if plan.paso(TipoPaso.SERIE):
+        return "serie temporal (tabla y gráfico)"
+    if plan.paso(TipoPaso.TABLA):
+        return "tabla por polígono"
+    return _SALIDA[plan.paso(TipoPaso.SALIDA).tipo]
+
+
+def resumen(plan: PlanCompilacion) -> list[str]:
+    """2-3 líneas: qué calcula la receta."""
+    fuente = plan.paso(TipoPaso.FUENTE)
+    terreno = plan.paso(TipoPaso.TERRENO)
+    if terreno:
+        dem = _elev.DEMS[terreno.dem]
+        return [f"Receta: elevación y derivados de terreno ({', '.join(terreno.derivados)}),",
+                f"modelo digital {dem.rotulo}. Salida: {_destino(plan)}."]
+    fechas = plan.paso(TipoPaso.FILTRO_FECHAS)
+    indices = plan.paso(TipoPaso.INDICES).nombres
+    red = plan.paso(TipoPaso.REDUCTOR)
+    serie = plan.paso(TipoPaso.SERIE)
+    comp = _COMPOSICION[serie.reductor if serie else red.composicion]
+    return [f"Receta: {', '.join(indices)} con {fuente.coleccion}, del {fechas.inicio} al {fechas.fin}.",
+            f"Composición: {comp}"
+            f"{'; con máscara de nubes' if plan.paso(TipoPaso.MASCARA) else '; sin máscara de nubes'}. "
+            f"Salida: {_destino(plan)}."]
+
+
+def usa_eemont(plan: PlanCompilacion) -> bool:
+    return plan.paso(TipoPaso.TERRENO) is None
+
+
+# Comentarios por bloque (sin prefijo). Clave = bloque.
+BLOQUES = {
+    "aoi": "Zona de estudio: el polígono que dibujaste o cargaste (GeoJSON, lon/lat). Para otra zona, reemplazá las coordenadas.",
+    "aoi_rect": "Zona de estudio: el recuadro de coordenadas (GeoJSON, lon/lat). Para otra zona, reemplazá las coordenadas.",
+    "coleccion": "Colección de imágenes y período. Para otro período, cambiá las fechas de filterDate.",
+    "nubes": "Descarta las escenas con más nubes que el umbral. Para ser más estricto, bajá el número.",
+    "mascara": "Máscara de nubes y sombras: deja sin dato los píxeles nublados.",
+    "escala": "Convierte los valores crudos del sensor a reflectancia (o temperatura) real.",
+    "indices": "Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.",
+    "composicion": "Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().",
+    "serie": "Serie temporal: un valor medio por período dentro de la zona. Para otros períodos, editá la lista.",
+    "tabla": "Estadísticas (media, mínimo, máximo, desvío y cantidad de píxeles) por cada polígono.",
+    "terreno": "Pendiente, orientación y sombreado se derivan de la elevación.",
+}
+
+
+def comentario_aoi(geometria: dict) -> str:
+    """Comentario de la zona de estudio: un rectángulo alineado a los ejes (el recuadro de
+    coordenadas) no es "el polígono que dibujaste o cargaste"."""
+    return BLOQUES["aoi_rect" if _es_recuadro(geometria) else "aoi"]
+
+
+def _es_recuadro(geometria: dict) -> bool:
+    try:
+        if geometria.get("type") != "Polygon" or len(geometria["coordinates"]) != 1:
+            return False
+        anillo = geometria["coordinates"][0]
+        if len(anillo) != 5 or anillo[0] != anillo[-1]:
+            return False
+        xs = sorted({p[0] for p in anillo})
+        ys = sorted({p[1] for p in anillo})
+        if len(xs) != 2 or len(ys) != 2:
+            return False
+        return all(p[0] in xs and p[1] in ys for p in anillo)
+    except (KeyError, TypeError, IndexError):
+        return False
+
+
+def texto_mapa(plan: PlanCompilacion) -> str:
+    """Primera línea del comentario de `Map.addLayer`: índice o capa según la fuente."""
+    otro = "otra capa" if plan.paso(TipoPaso.TERRENO) else "otro índice"
+    return f"Muestra el resultado en el mapa. Para ver {otro}, cambiá el nombre de la banda;"

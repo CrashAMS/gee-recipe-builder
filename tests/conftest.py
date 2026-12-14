@@ -120,6 +120,13 @@ def mapa_stub(monkeypatch):
             self.geometria_actual = None
             self.previews_cargados = []
             self.opacidades = []
+            self.bbox_mostrado = None
+
+        def mostrar_bbox(self, oeste, sur, este, norte) -> None:
+            self.bbox_mostrado = (oeste, sur, este, norte)
+
+        def limpiar_bbox(self) -> None:
+            self.bbox_mostrado = None
 
         def cargar_preview(self, url_format: str, vis_leyenda: dict | None = None) -> None:
             self.previews_cargados.append((url_format, vis_leyenda))

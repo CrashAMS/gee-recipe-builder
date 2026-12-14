@@ -242,7 +242,7 @@ def ejecutar_a_disco(sol: SolicitudEjecucion, ruta_destino: str) -> str:
             f"La descarga estimada excede el límite (32MB/10000px): "
             f"{est.ancho_px}x{est.alto_px}px ≈ {est.bytes_estimados} bytes "
             f"(excede_bytes={est.excede_bytes}, excede_lado={est.excede_lado}). "
-            "Usá el export a Google Drive (Salida: Drive / Cloud) o subí `scale` / achicá el AOI."
+            "Usá el export a Google Drive (Salida: Drive / Cloud) o subí `scale` / achicá la zona de estudio."
         )
 
     return descargar_imagen(imagen, sol.aoi, sol.scale, sol.crs, ruta_destino)

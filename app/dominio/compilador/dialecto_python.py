@@ -3,6 +3,7 @@ from app.dominio.catalogo import elevacion as _elev
 from app.dominio.receta import Receta
 from app.dominio.receta import Salida as DestinoSalida
 from app.dominio.compilador.base import geojson_py, reducer_tabla_py, reductor
+from app.dominio.compilador import comentarios as _c
 from app.dominio.compilador.plan import (
     PlanCompilacion, Segmento, Serie, Tabla, TipoPaso, construir_plan, unir,
     verificar_tipos)
@@ -26,25 +27,55 @@ def _banda(bandas: tuple[str, ...]) -> str:
     return f"img.select({list(bandas)!r})"
 
 
+def _encabezado(plan: PlanCompilacion) -> list[str]:
+    """Cómo instalar, autenticar e inicializar + resumen de la receta."""
+    eemont = _c.usa_eemont(plan)
+    lineas = ["# Generado con GEE Recipe Builder.",
+              *[f"# {l}" for l in _c.resumen(plan)],
+              "#",
+              "# Antes de correrlo, una sola vez:",
+              f"#   pip install earthengine-api{' eemont' if eemont else ''}",
+              "#   descomentá ee.Authenticate() la primera vez (abre el navegador para iniciar sesión)",
+              "# Necesitás un proyecto de Google Cloud con la API de Earth Engine habilitada",
+              "# (https://console.cloud.google.com/earth-engine); su ID va en ee.Initialize.",
+              "import ee, eemont" if eemont else "import ee",
+              "",
+              "# ee.Authenticate()  # descomentala solo la primera vez",
+              "ee.Initialize(project=\"TU-PROYECTO-DE-CLOUD\")  # reemplazá por el ID de tu proyecto de Cloud",
+              ""]
+    return lineas
+
+
+_VER_MAPA = ["# Para ver el resultado en un mapa (opcional): pip install geemap, y luego",
+             "#   import geemap; m = geemap.Map(); m.centerObject(aoi); m.addLayer({capa}, {{}}, {nombre!r}); m"]
+
+
+def _ver_mapa(banda: str) -> list[str]:
+    return [_VER_MAPA[0], _VER_MAPA[1].format(capa=f"img.select({banda!r})", nombre=banda)]
+
+
 def _cola_salida(plan: PlanCompilacion) -> list[str]:
     s = plan.paso(TipoPaso.SALIDA)
     banda = _banda(s.bandas)
+    ver = _ver_mapa(s.bandas[0])
     if s.tipo is DestinoSalida.DESCARGA:
-        return [f"url = {banda}.getDownloadURL("
+        return ["# Salida: link de descarga directa (GeoTIFF, hasta ~32 MB); pegalo en el navegador.",
+                f"url = {banda}.getDownloadURL("
                 f"{{'scale': {s.escala_m}, 'region': aoi, 'format': 'GEO_TIFF'}})",
-                "print(url)"]
+                "print(url)", ""] + ver
     if s.tipo is DestinoSalida.DRIVE:
-        return [f"task = ee.batch.Export.image.toDrive("
+        return ["# Salida: exportación a Google Drive; el avance se ve en https://code.earthengine.google.com (Tasks).",
+                f"task = ee.batch.Export.image.toDrive("
                 f"image={banda}, region=aoi, scale={s.escala_m}, description={s.descripcion!r})",
-                "task.start()"]
+                "task.start()", ""] + ver
     # Preview muestra solo el primer índice (F7 decide qué banda previsualizar).
-    return [f"# preview: {_banda(s.bandas[:1])}.getMapId(vis_params) -> tile URL"]
+    return [f"# Salida: vista previa. {_banda(s.bandas[:1])}.getMapId(vis_params) -> tile URL", ""] + ver
 
 
 def _serie(s: Serie) -> list[str]:
     """Serie temporal (F8): períodos literales del generador -> FeatureCollection con las
     columnas del CSV de la app (`periodo_inicio`, `periodo_fin`, `<indice>_mean`, `n_imagenes`)."""
-    lineas = ["periodos = ["] + [f"    ({ini!r}, {fin!r})," for ini, fin in s.periodos] + ["]", ""]
+    lineas = [f"# {_c.BLOQUES['serie']}", "periodos = ["] + [f"    ({ini!r}, {fin!r})," for ini, fin in s.periodos] + ["]", ""]
     bandas = list(s.indices)
     lineas += [
         "",
@@ -74,7 +105,8 @@ def _tabla(t: Tabla) -> list[str]:
     """Tabla por polígono (F9): un `reduceRegions` por índice encadenado sobre la FC, `select`
     sin geometría y cierre según rama (local: print · drive: Export.table.toDrive)."""
     columnas = list(t.columnas)
-    lineas = [f"poligonos = ee.FeatureCollection({geojson_py(t.poligonos)})", "tabla = poligonos"]
+    lineas = [f"# {_c.BLOQUES['tabla']}",
+              f"poligonos = ee.FeatureCollection({geojson_py(t.poligonos)})", "tabla = poligonos"]
     for i in t.indices:
         r = reducer_tabla_py(i)
         lineas += [f"tabla = img.select({i!r}).reduceRegions(",
@@ -84,9 +116,10 @@ def _tabla(t: Tabla) -> list[str]:
         lineas += [f"    {r[-1]}),", f"    scale={t.escala_m})"]
     lineas.append(f"tabla = tabla.select({columnas!r}, None, False)")
     if t.rama == "local":
-        lineas.append("print(tabla.getInfo())")
+        lineas += ["# Salida: la tabla se imprime en pantalla.", "print(tabla.getInfo())"]
     else:
-        lineas += [f"task = ee.batch.Export.table.toDrive(collection=tabla, description={t.descripcion!r}, "
+        lineas += ["# Salida: exporta un CSV a Google Drive (avance en https://code.earthengine.google.com, Tasks).",
+                   f"task = ee.batch.Export.table.toDrive(collection=tabla, description={t.descripcion!r}, "
                    f"fileFormat='CSV', selectors={columnas!r})",
                    "task.start()"]
     return lineas
@@ -97,9 +130,9 @@ def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
     fuente = plan.paso(TipoPaso.FUENTE)
     terreno = plan.paso(TipoPaso.TERRENO)
     dem = _elev.DEMS[terreno.dem]
-    lineas = [f"aoi = ee.Geometry({geojson_py(fuente.geometria)})"]
+    lineas = [f"# {_c.comentario_aoi(fuente.geometria)}", f"aoi = ee.Geometry({geojson_py(fuente.geometria)})"]
     if dem.es_coleccion:
-        lineas += [f"# {dem.rotulo}: mosaico de tiles sobre el AOI",
+        lineas += [f"# {dem.rotulo}: mosaico de tiles sobre la zona de estudio",
                    f"tiles = ee.ImageCollection({dem.id_gee!r})",
                    f"dem = (tiles.filterBounds(aoi).select({dem.banda!r}).mosaic()",
                    f"       .setDefaultProjection(tiles.first().select({dem.banda!r}).projection()))"]
@@ -107,11 +140,12 @@ def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
         lineas += [f"# {dem.rotulo}", f"dem = ee.Image({dem.id_gee!r}).select({dem.banda!r})"]
     lineas.append("dem = dem.rename('elevation')")
     cuerpo = [
-        "# Derivados de terreno (ee.Terrain), con nombres de banda en español",
+        "# Derivados de terreno (ee.Terrain), con nombres de banda en español. Para otro derivado,",
+        "# editá la lista de bandas de select.",
         "terreno = (ee.Terrain.products(dem)",
         f"           .select({list(_elev.BANDAS_TERRAIN)!r}, {list(_elev.BANDAS_DERIVADOS)!r}))",
         f"img = terreno.select({list(terreno.derivados)!r}).clip(aoi)"]
-    segs: list[Segmento] = [((), ["import ee", "ee.Initialize()", ""]),
+    segs: list[Segmento] = [((), _encabezado(plan)),
                             ((TipoPaso.FUENTE,), lineas), ((TipoPaso.TERRENO,), cuerpo)]
     tabla = plan.paso(TipoPaso.TABLA)
     segs.append(((TipoPaso.TABLA,), _tabla(tabla)) if tabla
@@ -128,15 +162,18 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
     nubes = plan.paso(TipoPaso.FILTRO_NUBES)
     mascara = plan.paso(TipoPaso.MASCARA)
     indices = plan.paso(TipoPaso.INDICES)
-    segs: list[Segmento] = [((), ["import ee, eemont", "ee.Initialize()", ""])]
+    segs: list[Segmento] = [((), _encabezado(plan))]
 
     # Fuente + fechas + nubes son una sola cadena: el cierre `)` va en el último filtro.
     filtro_fecha = f"       .filterDate({fechas.inicio!r}, {fechas.fin!r})"
-    cadena = [f"aoi = ee.Geometry({geojson_py(fuente.geometria)})",
+    cadena = [f"# {_c.comentario_aoi(fuente.geometria)}",
+              f"aoi = ee.Geometry({geojson_py(fuente.geometria)})",
+              f"# {_c.BLOQUES['coleccion']}",
               f"col = (ee.ImageCollection({fuente.coleccion!r})",
               "       .filterBounds(aoi)"]
     if nubes:
-        cadena += [filtro_fecha, f"       .filter(ee.Filter.lt({nubes.propiedad!r}, {nubes.umbral})))"]
+        cadena += [filtro_fecha, f"       # {_c.BLOQUES['nubes']}",
+                   f"       .filter(ee.Filter.lt({nubes.propiedad!r}, {nubes.umbral})))"]
         segs.append(((TipoPaso.FUENTE, TipoPaso.FILTRO_FECHAS, TipoPaso.FILTRO_NUBES), cadena))
     else:
         cadena.append(filtro_fecha + ")")
@@ -144,16 +181,19 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
 
     # eemont encadena máscara y escala en una línea.
     tipos_me = ((TipoPaso.MASCARA,) if mascara else ()) + (TipoPaso.ESCALA,)
-    segs.append((tipos_me, ["col = col." + ("maskClouds()." if mascara else "") + "scaleAndOffset()"]))
+    segs.append((tipos_me, [f"# {_c.BLOQUES['mascara'] + ' ' if mascara else ''}{_c.BLOQUES['escala']}",
+                            "col = col." + ("maskClouds()." if mascara else "") + "scaleAndOffset()"]))
     nombres = ", ".join(repr(n) for n in indices.nombres)
     segs.append(((TipoPaso.INDICES,),
-                 [f"col = col.spectralIndices([{nombres}]{_params_kwargs(indices.parametros)})"]))
+                 [f"# {_c.BLOQUES['indices']}",
+                  f"col = col.spectralIndices([{nombres}]{_params_kwargs(indices.parametros)})"]))
     serie = plan.paso(TipoPaso.SERIE)
     if serie:
         segs.append(((TipoPaso.SERIE,), _serie(serie)))
         return segs
     segs.append(((TipoPaso.REDUCTOR,),
-                 [f"img = col.{reductor(plan.paso(TipoPaso.REDUCTOR).composicion)}.clip(aoi)"]))
+                 [f"# {_c.BLOQUES['composicion']}",
+                  f"img = col.{reductor(plan.paso(TipoPaso.REDUCTOR).composicion)}.clip(aoi)"]))
     tabla = plan.paso(TipoPaso.TABLA)
     if tabla:
         segs.append(((TipoPaso.TABLA,), _tabla(tabla)))

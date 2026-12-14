@@ -12,6 +12,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+def es_deprecada(cid: str) -> bool:
+    return "/C01/" in cid or cid.startswith("MODIS/006/")
+
+
+def equivalente_vigente(cid: str) -> str | None:
+    """Equivalente obvio de una colección deprecada (C1 -> C2 L2 mismo satélite y tier;
+    MODIS 006 -> 061 mismo producto). None si no está deprecada o no hay equivalente."""
+    if cid.startswith("MODIS/006/"):
+        return cid.replace("MODIS/006/", "MODIS/061/", 1)
+    if "/C01/" in cid and cid.endswith("_SR"):
+        return cid.replace("/C01/", "/C02/", 1)[:-len("_SR")] + "_L2"
+    return None
+
+
 @dataclass(frozen=True)
 class PerfilSensor:
     collection_id: str
@@ -26,6 +40,20 @@ class PerfilSensor:
     @property
     def simbolos_disponibles(self) -> frozenset[str]:
         return frozenset(self.bandas.keys())
+
+    @property
+    def rotulo_ui(self) -> str:
+        """Texto del combo de sensor: display_name; el recomendado (S2 SR harmonizado) usa un
+        rótulo corto para que "recomendado" no quede cortado en el combo."""
+        if self.collection_id == "COPERNICUS/S2_SR_HARMONIZED":
+            return "Sentinel-2 SR · recomendado"
+        return self.display_name
+
+    @property
+    def deprecada(self) -> bool:
+        """Colección discontinuada por Google (Landsat C1, MODIS 006): el compilador la
+        sigue entendiendo, pero la UI ya no la ofrece."""
+        return es_deprecada(self.collection_id)
 
 
 _S2 = {"A": "B1", "B": "B2", "G": "B3", "R": "B4", "RE1": "B5", "RE2": "B6",
@@ -132,36 +160,36 @@ def _agregar(cid: str, nombre: str, bandas: dict[str, str]) -> None:
 
 
 # --- Sentinel-2 (x4) ---
-_agregar("COPERNICUS/S2", "Sentinel-2 TOA", _S2)
-_agregar("COPERNICUS/S2_HARMONIZED", "Sentinel-2 TOA (harmonizado)", _S2)
-_agregar("COPERNICUS/S2_SR", "Sentinel-2 SR", _S2)
-_agregar("COPERNICUS/S2_SR_HARMONIZED", "Sentinel-2 SR (harmonizado)", _S2)
+_agregar("COPERNICUS/S2", "Sentinel-2 · TOA (sin corrección atmosférica)", _S2)
+_agregar("COPERNICUS/S2_HARMONIZED", "Sentinel-2 · TOA harmonizado (sin corrección atmosférica)", _S2)
+_agregar("COPERNICUS/S2_SR", "Sentinel-2 · reflectancia de superficie (sin harmonizar)", _S2)
+_agregar("COPERNICUS/S2_SR_HARMONIZED", "Sentinel-2 · reflectancia de superficie", _S2)
 
 # --- Landsat 8/9 — C1 SR (T1/T2) + C2 L2 (T1/T2) ---
 _agregar("LANDSAT/LC08/C01/T1_SR", "Landsat 8 C1 SR (T1)", _L8)
-_agregar("LANDSAT/LC08/C01/T2_SR", "Landsat 8 C1 SR (T2)", _L8)
+_agregar("LANDSAT/LC08/C01/T2_SR", "Landsat 8 C1 SR (Tier 2, menor calidad geométrica)", _L8)
 _agregar("LANDSAT/LC08/C02/T1_L2", "Landsat 8 C2 L2 (T1)", _L8C2)
-_agregar("LANDSAT/LC08/C02/T2_L2", "Landsat 8 C2 L2 (T2)", _L8C2)
+_agregar("LANDSAT/LC08/C02/T2_L2", "Landsat 8 C2 L2 (Tier 2, menor calidad geométrica)", _L8C2)
 _agregar("LANDSAT/LC09/C02/T1_L2", "Landsat 9 C2 L2 (T1)", _L8C2)
-_agregar("LANDSAT/LC09/C02/T2_L2", "Landsat 9 C2 L2 (T2)", _L8C2)
+_agregar("LANDSAT/LC09/C02/T2_L2", "Landsat 9 C2 L2 (Tier 2, menor calidad geométrica)", _L8C2)
 
 # --- Landsat 7 — C1 SR + C2 L2 ---
 _agregar("LANDSAT/LE07/C01/T1_SR", "Landsat 7 C1 SR (T1)", _L7)
-_agregar("LANDSAT/LE07/C01/T2_SR", "Landsat 7 C1 SR (T2)", _L7)
+_agregar("LANDSAT/LE07/C01/T2_SR", "Landsat 7 C1 SR (Tier 2, menor calidad geométrica)", _L7)
 _agregar("LANDSAT/LE07/C02/T1_L2", "Landsat 7 C2 L2 (T1)", _L7C2)
-_agregar("LANDSAT/LE07/C02/T2_L2", "Landsat 7 C2 L2 (T2)", _L7C2)
+_agregar("LANDSAT/LE07/C02/T2_L2", "Landsat 7 C2 L2 (Tier 2, menor calidad geométrica)", _L7C2)
 
 # --- Landsat 5 — C1 SR + C2 L2 ---
 _agregar("LANDSAT/LT05/C01/T1_SR", "Landsat 5 C1 SR (T1)", _L45)
-_agregar("LANDSAT/LT05/C01/T2_SR", "Landsat 5 C1 SR (T2)", _L45)
+_agregar("LANDSAT/LT05/C01/T2_SR", "Landsat 5 C1 SR (Tier 2, menor calidad geométrica)", _L45)
 _agregar("LANDSAT/LT05/C02/T1_L2", "Landsat 5 C2 L2 (T1)", _L45C2)
-_agregar("LANDSAT/LT05/C02/T2_L2", "Landsat 5 C2 L2 (T2)", _L45C2)
+_agregar("LANDSAT/LT05/C02/T2_L2", "Landsat 5 C2 L2 (Tier 2, menor calidad geométrica)", _L45C2)
 
 # --- Landsat 4 — C1 SR + C2 L2 ---
 _agregar("LANDSAT/LT04/C01/T1_SR", "Landsat 4 C1 SR (T1)", _L45)
-_agregar("LANDSAT/LT04/C01/T2_SR", "Landsat 4 C1 SR (T2)", _L45)
+_agregar("LANDSAT/LT04/C01/T2_SR", "Landsat 4 C1 SR (Tier 2, menor calidad geométrica)", _L45)
 _agregar("LANDSAT/LT04/C02/T1_L2", "Landsat 4 C2 L2 (T1)", _L45C2)
-_agregar("LANDSAT/LT04/C02/T2_L2", "Landsat 4 C2 L2 (T2)", _L45C2)
+_agregar("LANDSAT/LT04/C02/T2_L2", "Landsat 4 C2 L2 (Tier 2, menor calidad geométrica)", _L45C2)
 
 # --- MODIS GQ/GA/MCD43A4 — /006/ y /061/ ---
 for _coleccion in ("006", "061"):
@@ -185,3 +213,56 @@ def sensores_compatibles(bandas_requeridas: frozenset[str]) -> list[str]:
 def sensores_con_mascara() -> frozenset[str]:
     """Subconjunto que soporta maskClouds (tabla propia, independiente de índices — [HALLAZGO-2.4])."""
     return frozenset(cid for cid, p in PERFILES.items() if p.soporta_mascara)
+
+
+# --- Presentación para la UI (orden, deprecadas, tooltips) ---
+def _clave_orden(cid: str) -> tuple:
+    """Sentinel-2 SR harmonizado primero, luego Landsat 9/8 C2, 7/5/4, MODIS; T2 al final de
+    cada satélite. Orden = asignación del proyecto (plan F3 decisión 2)."""
+    if cid.startswith("COPERNICUS/"):
+        return (0, ("S2_SR_HARMONIZED", "S2_SR", "S2_HARMONIZED", "S2").index(cid.split("/")[1]), 0, "")
+    if cid.startswith("LANDSAT/"):
+        _, sat, col, tier = cid.split("/")
+        orden_sat = ("LC09", "LC08", "LE07", "LT05", "LT04").index(sat)
+        return (1, orden_sat, 1 if "T2" in tier else 0, col)
+    return (2, 0, 0, cid)
+
+
+def ordenar_para_ui(perfiles: list[PerfilSensor]) -> list[PerfilSensor]:
+    return sorted(perfiles, key=lambda p: _clave_orden(p.collection_id))
+
+
+def ofrecibles(perfiles: list[PerfilSensor]) -> list[PerfilSensor]:
+    """Sin colecciones deprecadas y en el orden de presentación."""
+    return ordenar_para_ui([p for p in perfiles if not p.deprecada])
+
+
+def elegir_default(perfiles: list[PerfilSensor]) -> PerfilSensor | None:
+    """Default al elegir un índice: S2 SR harmonizado; si no, Landsat 9 C2 L2; luego Landsat 8 C2 L2;
+    si no, el primero ofrecible."""
+    por_id = {p.collection_id: p for p in perfiles}
+    for cid in ("COPERNICUS/S2_SR_HARMONIZED", "LANDSAT/LC09/C02/T1_L2", "LANDSAT/LC08/C02/T1_L2"):
+        if cid in por_id:
+            return por_id[cid]
+    oferta = ofrecibles(perfiles)
+    return oferta[0] if oferta else None
+
+
+def tooltip_sensor(p: PerfilSensor) -> str:
+    """Resolución, desde cuándo hay datos, máscara de nubes y TOA/SR en una línea."""
+    partes = []
+    if p.escala_nativa_m:
+        partes.append(f"Resolución {p.escala_nativa_m} m")
+    if p.fecha_inicio:
+        partes.append(f"datos desde {p.fecha_inicio[:4]}" + (f" hasta {p.fecha_fin[:4]}" if p.fecha_fin else ""))
+    partes.append("admite máscara de nubes" if p.soporta_mascara else "sin máscara de nubes automática")
+    cid = p.collection_id
+    if cid in ("COPERNICUS/S2", "COPERNICUS/S2_HARMONIZED"):
+        nota = "TOA = reflectancia en el techo de la atmósfera, sin corrección atmosférica."
+    elif cid.startswith("COPERNICUS/") or "_L2" in cid or "/MOD09" in cid or "/MYD09" in cid or "/MCD43" in cid:
+        nota = "SR = reflectancia de superficie, ya corregida por la atmósfera."
+    else:
+        nota = ""
+    if "T2" in cid.split("/")[-1]:
+        nota = (nota + " Tier 2: menor calidad geométrica.").strip()
+    return "; ".join(partes).capitalize() + "." + (f" {nota}" if nota else "")

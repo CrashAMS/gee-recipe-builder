@@ -82,8 +82,10 @@ def test_toggle_segmentado_conserva_la_api_de_dialecto(qtbot):
 
 
 def test_boton_ejecutar_dice_lo_que_va_a_ejecutar(qtbot):
+    from tests.helpers_indices import indice_inicial
     v = VentanaPrincipal()
     qtbot.addWidget(v)
+    indice_inicial(v)
     f = v.form
     f.combo_salida.setCurrentIndex(f.combo_salida.findData("drive"))
     assert "Drive" in v.btn_ejecutar.text()

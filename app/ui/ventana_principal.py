@@ -22,7 +22,7 @@ from app.dominio.receta_json import a_json, desde_json
 from app.gee import config
 from app.gee.exportador import ConfigExportTabla
 from app.mapa.preview import (
-    PALETAS, etiqueta_paleta, paleta_por_derivado, paleta_por_dominio, vis_para_leyenda,
+    PALETAS, etiqueta_paleta, paleta_por_derivado, paleta_por_dominio, paleta_por_indice, vis_para_leyenda,
 )
 from app.mapa.widget_mapa import QtWebEngineNoDisponible, WidgetMapa
 from app.ui import tema
@@ -264,6 +264,7 @@ class VentanaPrincipal(QMainWindow):
         # --- Wiring AOI dibujada en el mapa → SelectorAOI (F3b) ---
         self._mapa.aoi_dibujada.connect(self.form.selector_aoi.set_geometria_dibujada)
         self._mapa.aoi_borrada.connect(lambda: self.form.selector_aoi.set_geometria_dibujada(None))
+        self.form.selector_aoi.bbox_dibujable.connect(self._mostrar_bbox_en_mapa)
 
         # --- Wiring preview (F3b): auto-refresh debounced en cada cambio de receta
         # (decisión #6, evita regenerar el mapid en cada tecla) + botón manual ---
@@ -381,13 +382,21 @@ class VentanaPrincipal(QMainWindow):
 
     def _cargar_desde_archivo(self, ruta: str) -> None:
         try:
-            cargada = desde_json(Path(ruta).read_text(encoding="utf-8"))
+            cargada = desde_json(Path(ruta).read_text(encoding="utf-8"), tolerar_fechas=True)
             avisos = self.form.cargar_receta(cargada)
             recientes.agregar(ruta)
         except (RecetaJSONInvalida, ValueError, OSError) as e:
             QMessageBox.critical(self, "No se pudo abrir la receta", str(e))
             return
         self.statusBar().showMessage(" · ".join(avisos) or f"Receta abierta: {Path(ruta).name}", 8000)
+
+    def _mostrar_bbox_en_mapa(self, caja) -> None:
+        """Coordenadas ingresadas a mano: rectángulo en el mapa y mapa centrado (None = quitarlo)."""
+        if caja is None:
+            if hasattr(self._mapa, "limpiar_bbox"):
+                self._mapa.limpiar_bbox()
+        elif hasattr(self._mapa, "mostrar_bbox"):
+            self._mapa.mostrar_bbox(*caja)
 
     def _on_form_cambiado(self) -> None:
         """Slot central: arma la receta una sola vez y la reparte a script y estimación."""
@@ -401,19 +410,35 @@ class VentanaPrincipal(QMainWindow):
             self._receta_script_pendiente = None
             self._actualizar_script(receta)
         self.form.actualizar_estimacion(receta)
+        self._sincronizar_barra_estado(receta)
         self._override_vis = False        # cambio de receta: el rango vuelve a automático
         self._ultimo_resultado = None
         self._repoblar_combo_banda()
         self._sincronizar_paleta_dominio()
         self._sincronizar_habilitacion_ejecutar()
 
+    def _sincronizar_barra_estado(self, receta) -> None:
+        """Receta inválida: la barra muestra el motivo en vez de "Listo". Al volver a ser válida
+        se restaura "Listo" solo si el mensaje actual es uno de estos (no pisa avisos de ejecución)."""
+        if self._ejecutando:
+            return
+        actual = self.statusBar().currentMessage()
+        if receta is None:
+            motivo = self.form.motivo_receta_incompleta()
+            self.statusBar().showMessage(motivo)
+            self._motivo_estado = motivo
+        elif actual in (_MENSAJE_LISTO, getattr(self, "_motivo_estado", None)):
+            self.statusBar().showMessage(_MENSAJE_LISTO)
+            self._motivo_estado = None
+
     def _sincronizar_habilitacion_ejecutar(self) -> None:
         """Sin ningún índice elegido el botón principal queda deshabilitado (el motivo va en el
         tooltip y en el visor). Con una ejecución en vuelo (texto de progreso) no se toca."""
-        sin_indices = not self.form.indices_seleccionados()
+        motivo = self.form.motivo_bloqueo()
+        sin_indices = motivo is not None
         if sin_indices:
             self.btn_ejecutar.setEnabled(False)
-            self.btn_ejecutar.setToolTip("Elegí al menos un índice")
+            self.btn_ejecutar.setToolTip(motivo)
         elif self._sin_indices and not self._ejecutando:
             self.btn_ejecutar.setEnabled(True)
             self.btn_ejecutar.setToolTip("")
@@ -462,7 +487,8 @@ class VentanaPrincipal(QMainWindow):
             ind = catalogo.cargar_catalogo().get(banda) if banda else self.form._indice_actual()
             if ind is None:
                 return
-            clave, nombre = ind.application_domain, paleta_por_dominio(ind.application_domain)
+            nombre = paleta_por_indice(ind.short_name, ind.application_domain)
+            clave = f"{ind.application_domain}:{nombre}"
         if clave == self._dominio_paleta:
             return
         self._dominio_paleta = clave
@@ -494,11 +520,7 @@ class VentanaPrincipal(QMainWindow):
         if receta is _SIN_ARMAR:
             receta = self.form.receta_actual()
         if receta is None:
-            error = self.form.ultimo_error()
-            if error:
-                self.visor.mostrar(f"// {error}")
-            else:
-                self.visor.mostrar("// Completá el formulario (índice, sensor y zona) para ver el script.")
+            self.visor.mostrar(f"// {self.form.motivo_receta_incompleta()}")
             return
         try:
             if self.visor.dialecto() == "js":
@@ -578,7 +600,10 @@ class VentanaPrincipal(QMainWindow):
 
     def _on_fin(self) -> None:
         self._ejecutando = False
-        self.btn_ejecutar.setEnabled(bool(self.form.indices_seleccionados()))
+        motivo = self.form.motivo_bloqueo()
+        self._sin_indices = motivo is not None
+        self.btn_ejecutar.setEnabled(motivo is None)
+        self.btn_ejecutar.setToolTip(motivo or "")
         self._sincronizar_texto_ejecutar()
 
     # ---- serie temporal (F8) ----

@@ -13,7 +13,7 @@ from app.dominio import catalogo
 from app.dominio.catalogo import elevacion as elev
 from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
 from app.dominio.estimador import aviso_de_tamano
-from app.dominio.errores import FuenteAOIError, RangoFechasInvalido
+from app.dominio.errores import FuenteAOIError
 from app.dominio.receta import PERIODOS, Composicion, Producto, Receta, Salida
 from app.ui import tema
 from app.ui.chips_indices import ChipsIndices
@@ -38,8 +38,12 @@ _TIP_TABLA = "Media, mínimo, máximo, desvío y n de cada índice por polígono
 _TIP_TABLA_NO = "Requiere un shapefile o GeoJSON con polígonos; no disponible con rectángulo ni dibujo"
 _ETIQUETAS_PERIODO = {"mensual": "Mensual", "16_dias": "16 días", "anual": "Anual"}
 _TIP_NO_ELEVACION = "No aplica a elevación"
-_DESC_ELEVACION = ("Pendiente, orientación y sombreado se calculan con ee.Terrain.products sobre el "
+_TIP_NUBES = "Ignora las escenas con tanta nubosidad o más; así el resultado sale más limpio."
+_DESC_ELEVACION = ("Pendiente, orientación y sombreado se calculan en Earth Engine a partir del "
                    "modelo de elevación elegido. Fechas, máscara de nubes y composición no aplican.")
+_ROL_TEXTO_BASE = Qt.ItemDataRole.UserRole + 1   # texto del ítem sin el sufijo de "no disponible"
+_ROL_TIP_ESTANDAR = Qt.ItemDataRole.UserRole + 2    # "De uso frecuente" si el índice va con ★
+_SUFIJO_GRIS = " — no disponible con la selección"
 _ANCHO_ETIQUETAS = 88   # px; entra "Composición" con la fuente del tema
 
 
@@ -93,6 +97,8 @@ class PanelFormulario(QWidget):
         self._error_receta: str | None = None   # motivo no-zona (fechas, tabla sin polígonos)
         self._escala_manual = False          # True solo si el usuario editó la escala
         self._aplicando_limites = False
+        self._mascara_destildada = False     # el usuario destildó la máscara a mano en esta sesión
+        self._indice_recien_tildado: str | None = None   # contexto del aviso de cambio de sensor
         self._sel: list[str] = []            # índices elegidos en orden de tildado; [0] = principal
         self._filtrados: list = []           # resultado vigente de catalogo.buscar (contenido de la lista)
         self._cache_sensores: dict[str, frozenset[str]] = {}
@@ -153,9 +159,8 @@ class PanelFormulario(QWidget):
         # Lo elegido, como chips con ✕ (se ven aunque el filtro los oculte de la lista).
         self.chips_indices = ChipsIndices()
         self.chips_indices.quitar.connect(lambda sn: self._cambiar_seleccion(sn, False))
-        primero = catalogo.buscar()
-        self._sel = [primero[0].short_name] if primero else []   # arranca con un índice elegido
-        self._aplicar_filtro(primero)
+        self._sel = []                   # arranca sin índice elegido: el usuario decide
+        self._aplicar_filtro(catalogo.buscar())
         self.lbl_desc = QLabel()
         self.lbl_desc.setWordWrap(True)
         self.lbl_desc.setProperty("rol", "descripcion")
@@ -175,11 +180,17 @@ class PanelFormulario(QWidget):
         f_sen = _form_layout(cuerpo)
         self.combo_sensor = QComboBox()
         f_sen.addRow("Sensor", self.combo_sensor)
+        self.lbl_aviso_sensor = QLabel()
+        self.lbl_aviso_sensor.setWordWrap(True)
+        self.lbl_aviso_sensor.setProperty("rol", "ayuda")
+        self.lbl_aviso_sensor.setProperty("nivel", "aviso")
+        f_sen.addRow(self.lbl_aviso_sensor)
+        f_sen.setRowVisible(self.lbl_aviso_sensor, False)
         self._f_sen = f_sen
         raiz.addWidget(caja_sensor)
 
-        # --- Zona (AOI) ---
-        caja_aoi, cuerpo = _tarjeta(3, "Zona de estudio (AOI)")
+        # --- Zona de estudio ---
+        caja_aoi, cuerpo = _tarjeta(3, "Zona de estudio")
         v_aoi = QVBoxLayout(cuerpo)
         v_aoi.setContentsMargins(0, 0, 0, 0)
         self.selector_aoi = SelectorAOI()
@@ -232,8 +243,23 @@ class PanelFormulario(QWidget):
         self.spin_escala.setRange(10, 1000)
         self.spin_escala.setValue(10)
         self.spin_escala.setSuffix(" m")
+        self.chk_nubes.setToolTip(_TIP_NUBES)
+        self.combo_comp.setToolTip(
+            "Cómo se combinan las imágenes del período en una sola: mediana (típico), media, "
+            "máximo, mínimo o mosaico (la más reciente encima).")
+        self.spin_escala.setToolTip("Metros por píxel: más grande = menos detalle y archivo más chico.")
+        self.combo_producto.setToolTip(
+            "Qué se obtiene: una imagen, una serie en el tiempo o una tabla con una fila por polígono.")
+        self.combo_salida.setToolTip(
+            "Dónde va el resultado: descarga directa, Google Drive o vista previa en el mapa.")
         f_r.addRow("Desde", self.fecha_inicio)
         f_r.addRow("Hasta", self.fecha_fin)
+        self.lbl_fechas = QLabel()
+        self.lbl_fechas.setWordWrap(True)
+        self.lbl_fechas.setProperty("rol", "ayuda")
+        self.lbl_fechas.setProperty("nivel", "alerta")
+        f_r.addRow(self.lbl_fechas)
+        f_r.setRowVisible(self.lbl_fechas, False)
         f_r.addRow(self.chk_mascara)
         f_r.addRow(fila_nubes)
         f_r.addRow(self.lbl_conteo)
@@ -268,6 +294,8 @@ class PanelFormulario(QWidget):
         self.edit_buscar.textChanged.connect(self._on_filtro_indices)
         self.combo_dominio.currentIndexChanged.connect(self._on_filtro_indices)
         self.combo_sensor.currentIndexChanged.connect(self._on_sensor)
+        self.combo_sensor.activated.connect(self._on_sensor_elegido_por_usuario)
+        self.chk_mascara.clicked.connect(self._on_mascara_clic)
         self.lista_indices.itemChanged.connect(self._on_item_lista)
         self.spin_escala.valueChanged.connect(self._on_escala_editada)
         self.fecha_inicio.dateChanged.connect(self._aplicar_limites_fechas)
@@ -325,8 +353,11 @@ class PanelFormulario(QWidget):
                     it = QListWidgetItem(elev.rotulo_derivado(ind))
                     it.setData(Qt.ItemDataRole.UserRole, ind)
                 else:
-                    it = QListWidgetItem(f"{ind.short_name} — {ind.long_name}")
+                    marca = "★ " if catalogo.es_estandar(ind.short_name) else ""
+                    it = QListWidgetItem(f"{marca}{ind.short_name} — {ind.long_name}")
                     it.setData(Qt.ItemDataRole.UserRole, ind.short_name)
+                    it.setData(_ROL_TEXTO_BASE, it.text())
+                    it.setData(_ROL_TIP_ESTANDAR, catalogo.TIP_ESTANDAR if marca else "")
                 self.lista_indices.addItem(it)
         finally:
             self.lista_indices.blockSignals(False)
@@ -345,14 +376,23 @@ class PanelFormulario(QWidget):
                 flags = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable
                 if self._es_elev() or marcado or not sel or self._hay_sensor_comun([*sel, sn]):
                     it.setFlags(flags | Qt.ItemFlag.ItemIsEnabled)
-                    it.setToolTip("Principal: define sensor y parámetros"
-                                  if sel and sn == sel[0] and not self._es_elev() else "")
+                    base = it.data(_ROL_TEXTO_BASE)
+                    if base:
+                        it.setText(base)
+                    tip = "Principal: define sensor y parámetros" \
+                        if sel and sn == sel[0] and not self._es_elev() else ""
+                    extra = it.data(_ROL_TIP_ESTANDAR) or ""
+                    it.setToolTip(" · ".join(x for x in (tip, extra) if x))
                 else:
                     it.setFlags(flags)
                     it.setToolTip("sin sensor en común con la selección")
+                    base = it.data(_ROL_TEXTO_BASE)
+                    if base:
+                        it.setText(base + _SUFIJO_GRIS)
         finally:
             self.lista_indices.blockSignals(False)
-        self.chips_indices.set_indices(list(sel), con_principal=not self._es_elev())
+        rotulos = {sn: elev.rotulo_derivado(sn) for sn in sel} if self._es_elev() else None
+        self.chips_indices.set_indices(list(sel), con_principal=not self._es_elev(), rotulos=rotulos)
 
     def _on_item_lista(self, item: QListWidgetItem) -> None:
         self._cambiar_seleccion(item.data(Qt.ItemDataRole.UserRole),
@@ -375,14 +415,18 @@ class PanelFormulario(QWidget):
                 self._estados_lista()
                 return
             self._sel.append(sn)
+            self._indice_recien_tildado = sn
         elif sn in self._sel:
             self._sel.remove(sn)
         else:
             return
-        if (self._sel[0] if self._sel else None) != antes:
-            self._on_principal(conservar_params=True)
-        else:
-            self._reaplicar_seleccion()
+        try:
+            if (self._sel[0] if self._sel else None) != antes:
+                self._on_principal(conservar_params=True)
+            else:
+                self._reaplicar_seleccion()
+        finally:
+            self._indice_recien_tildado = None
 
     def _reaplicar_seleccion(self) -> None:
         """Cambió la selección (no el principal): tildes, sensores y params; un solo `cambiado`."""
@@ -416,14 +460,39 @@ class PanelFormulario(QWidget):
         self.combo_sensor.blockSignals(True)
         try:
             self.combo_sensor.clear()
-            for sen in catalogo.sensores_para_indices(self.indices_seleccionados()):
-                self.combo_sensor.addItem(sen.display_name, sen)
+            ofrecidos = catalogo.sensores_ofrecidos(self.indices_seleccionados())
+            for k, sen in enumerate(ofrecidos):
+                self.combo_sensor.addItem(sen.rotulo_ui, sen)
+                self.combo_sensor.setItemData(k, catalogo.tooltip_sensor(sen), Qt.ItemDataRole.ToolTipRole)
+            pos = -1
             if conservar and actual is not None:
-                pos = self.combo_sensor.findText(actual.display_name)
-                if pos >= 0:
-                    self.combo_sensor.setCurrentIndex(pos)
+                pos = self.combo_sensor.findText(actual.rotulo_ui)
+            if pos >= 0:
+                self.combo_sensor.setCurrentIndex(pos)
+            else:
+                defecto = catalogo.elegir_default(ofrecidos)
+                if defecto is not None:
+                    self.combo_sensor.setCurrentIndex(ofrecidos.index(defecto))
+            if conservar and actual is not None and pos < 0:
+                if self._indice_recien_tildado and self.combo_sensor.count():
+                    nuevo = self.combo_sensor.currentText()
+                    ind = self._indice_recien_tildado
+                    self._mostrar_aviso_sensor(
+                        f"Cambié a {nuevo} porque {ind} no existe en {actual.rotulo_ui}. "
+                        f"Si querés seguir con {actual.rotulo_ui}, sacá {ind}.")
         finally:
             self.combo_sensor.blockSignals(False)
+
+    def _mostrar_aviso_sensor(self, texto: str) -> None:
+        self.lbl_aviso_sensor.setText(texto)
+        self._f_sen.setRowVisible(self.lbl_aviso_sensor, bool(texto))
+
+    def _on_sensor_elegido_por_usuario(self, _idx: int = 0) -> None:
+        """El usuario eligió un sensor en el combo: el aviso de cambio automático ya no aplica."""
+        self._mostrar_aviso_sensor("")
+
+    def _on_mascara_clic(self, marcado: bool) -> None:
+        self._mascara_destildada = not marcado
 
     def _aplicar_filtro(self, indices) -> None:
         """Muestra `indices` en la lista. No toca la selección ni emite señales."""
@@ -490,6 +559,7 @@ class PanelFormulario(QWidget):
             if self._escala_manual:
                 self._set_escala_silencioso(self._escala_espectral)
         self._fuente = fuente
+        self._mostrar_aviso_sensor("")
         self._marcar_boton_fuente(fuente)
         self._lbl_titulo_indice.setText("Elevación" if a_elev else "Índice espectral")
         self._lbl_titulo_sensor.setText("Modelo de elevación" if a_elev else "Sensor")
@@ -539,6 +609,7 @@ class PanelFormulario(QWidget):
         for w in (self.fecha_inicio, self.fecha_fin, self.chk_mascara, self._fila_nubes,
                   self.lbl_conteo, self.combo_comp):
             self._form_resto.setRowVisible(w, not a_elev)
+        self._aplicar_limites_fechas()      # en elevación no hay mensaje: oculta `lbl_fechas`
         idx = self.combo_producto.findData(Producto.SERIE_TEMPORAL)
         self.combo_producto.model().item(idx).setEnabled(not a_elev)
         self.combo_producto.setItemData(
@@ -560,7 +631,10 @@ class PanelFormulario(QWidget):
             self.cambiado.emit()          # receta_actual() ahora es None
             return
         # `Indice` (F1) no expone `.descripcion` — mostramos long_name + fórmula ASI.
-        self.lbl_desc.setText(f"{ind.long_name}\nFórmula: {ind.formula}")
+        siglas = catalogo.explicar_siglas(ind)
+        self.lbl_desc.setText(
+            f"{ind.long_name} — {catalogo.etiqueta_dominio(ind.application_domain)}\n"
+            f"Fórmula: {ind.formula}" + (f"\nSiglas: {siglas}" if siglas else ""))
         self._estados_lista()
         self._cargar_params()
         if previos:
@@ -587,6 +661,8 @@ class PanelFormulario(QWidget):
             )
         else:
             self.chk_mascara.setToolTip("")
+            if not self._mascara_destildada:     # tildada por defecto salvo elección manual del usuario
+                self.chk_mascara.setChecked(True)
         hay_prop_nubes = catalogo.propiedad_nubes(sen.collection_id) is not None
         self.chk_nubes.setEnabled(hay_prop_nubes)
         self.spin_nubes.setEnabled(hay_prop_nubes)
@@ -595,7 +671,7 @@ class PanelFormulario(QWidget):
             self.chk_nubes.setToolTip(
                 f"El sensor {sen.display_name} no informa % de nubes por escena.")
         else:
-            self.chk_nubes.setToolTip("")
+            self.chk_nubes.setToolTip(_TIP_NUBES)
         nativa = catalogo.escala_nativa(sen.collection_id)
         if nativa is not None:
             self._escala_por_defecto(nativa)
@@ -676,32 +752,40 @@ class PanelFormulario(QWidget):
     def _on_escala_editada(self) -> None:
         self._escala_manual = True
 
-    def _aplicar_limites_fechas(self) -> None:
-        """Limita los calendarios al rango del sensor y fuerza Hasta >= Desde + 1 día con
-        límites cruzados (Qt clampea; no se hace setDate). filterDate excluye la fecha
-        final: Desde == Hasta daría 0 imágenes. Desde llega hasta el penúltimo día del
-        sensor y Hasta arranca el segundo, así el par siempre tiene al menos un día.
-        No emite `cambiado`."""
-        if self._aplicando_limites or self._es_elev():
-            return
+    def _mensaje_fechas(self) -> str | None:
+        """Motivo por el que las fechas no sirven (Desde ≥ Hasta, o fuera de lo que tiene el
+        sensor), o None. La app NO corrige las fechas: el usuario ve el problema y lo arregla.
+        filterDate excluye la fecha final: Desde == Hasta daría 0 imágenes."""
+        if self._es_elev():
+            return None
+        ini, fin = self.fecha_inicio.date(), self.fecha_fin.date()
+        if ini >= fin:
+            return "La fecha Desde tiene que ser anterior a Hasta"
         sen = self._sensor_actual()
-        if sen is None:
-            return
+        if sen is None or not hasattr(sen, "collection_id"):
+            return None
         ini_s, fin_s = catalogo.rango_fechas(sen.collection_id)
-        qmin = QDate.fromString(ini_s, "yyyy-MM-dd") if ini_s else QDate(1970, 1, 1)
+        qmin = QDate.fromString(ini_s, "yyyy-MM-dd") if ini_s else None
         qmax = QDate.fromString(fin_s, "yyyy-MM-dd") if fin_s else QDate.currentDate()
-        self._aplicando_limites = True
-        self.fecha_inicio.blockSignals(True)
-        self.fecha_fin.blockSignals(True)
-        try:
-            self.fecha_inicio.setDateRange(qmin, qmax.addDays(-1))
-            self.fecha_fin.setDateRange(qmin.addDays(1), qmax)
-            self.fecha_inicio.setMaximumDate(self.fecha_fin.date().addDays(-1))
-            self.fecha_fin.setMinimumDate(self.fecha_inicio.date().addDays(1))
-        finally:
-            self.fecha_inicio.blockSignals(False)
-            self.fecha_fin.blockSignals(False)
-            self._aplicando_limites = False
+        if qmin is not None and (ini < qmin or fin < qmin):
+            return f"{sen.display_name} tiene datos desde {ini_s}"
+        if fin > qmax:
+            hasta = fin_s or qmax.toString("yyyy-MM-dd")
+            return f"{sen.display_name} tiene datos hasta {hasta}"
+        return None
+
+    def motivo_bloqueo(self) -> str | None:
+        """Por qué no se puede ejecutar aunque falte o no la zona: sin índice o fechas inválidas."""
+        if not self._sel:
+            return "Elegí al menos un derivado de elevación" if self._es_elev() else "Elegí al menos un índice"
+        return self._mensaje_fechas()
+
+    def _aplicar_limites_fechas(self) -> None:
+        """Muestra junto a las fechas el motivo de invalidez (ver `_mensaje_fechas`); no corrige
+        ni recorta nada. No emite `cambiado`."""
+        msg = self._mensaje_fechas()
+        self.lbl_fechas.setText(msg or "")
+        self._form_resto.setRowVisible(self.lbl_fechas, bool(msg))
 
     def actualizar_estimacion(self, receta: Receta | None) -> None:
         """Aviso vivo de tamaño bajo la escala (solo producto Imagen). La propiedad
@@ -739,6 +823,10 @@ class PanelFormulario(QWidget):
             self._error_receta = ("Elegí al menos un derivado de elevación." if self._es_elev()
                                   else "Elegí al menos un índice.")
             return None
+        err_coord = self.selector_aoi.error()
+        if err_coord:
+            self._error_aoi = err_coord
+            return None
         if sen is None or descriptor is None:
             return None
         try:
@@ -751,11 +839,11 @@ class PanelFormulario(QWidget):
             self._error_receta = ("La tabla por polígono requiere un shapefile o GeoJSON con "
                                   "polígonos; no está disponible con rectángulo ni dibujo.")
             return None
-        try:
-            return self._armar_receta(sen, geometria, tabla)
-        except RangoFechasInvalido as e:     # defensa: el constraint de los calendarios lo evita
-            self._error_receta = str(e)
+        msg_fechas = self._mensaje_fechas()
+        if msg_fechas:
+            self._error_receta = msg_fechas
             return None
+        return self._armar_receta(sen, geometria, tabla)
 
     def _armar_receta(self, sen, geometria: dict, tabla: bool) -> Receta:
         if self._es_elev():
@@ -805,8 +893,22 @@ class PanelFormulario(QWidget):
         desconocidos = [i for i in r.indices if i not in cat]
         if desconocidos:
             raise ValueError(f"Índice(s) que no existen en el catálogo: {', '.join(desconocidos)}.")
-        ids = [s.collection_id for s in catalogo.sensores_para_indices(list(r.indices))]
-        if r.sensor not in ids:
+        ids = [s.collection_id for s in catalogo.sensores_ofrecidos(list(r.indices))]
+        sensor_id = r.sensor
+        aviso_sensor = ""
+        if sensor_id not in ids and catalogo.es_deprecada(sensor_id) and sensor_id in catalogo.PERFILES:
+            viejo = catalogo.PERFILES[sensor_id].display_name
+            equiv = catalogo.equivalente_vigente(sensor_id)
+            if equiv in ids:
+                nuevo = catalogo.PERFILES[equiv].display_name
+                sensor_id = equiv
+                aviso_sensor = (f"{viejo} fue discontinuada por Google: se seleccionó {nuevo}. "
+                                f"Revisá que sea lo que querés antes de ejecutar.")
+            else:
+                raise ValueError(
+                    f"{viejo} fue discontinuada por Google y no hay un equivalente compatible con "
+                    f"{', '.join(r.indices)}: elegí otro sensor.")
+        if sensor_id not in ids:
             raise ValueError(
                 f"El sensor '{r.sensor}' no existe o no es compatible con {', '.join(r.indices)}.")
         if self._es_elev():              # receta espectral sobre el modo elevación: volver al espectral
@@ -816,7 +918,7 @@ class PanelFormulario(QWidget):
             finally:
                 self.blockSignals(False)
         self._limpiar_filtro_indices()   # un filtro activo no debe ocultar el índice a cargar
-        avisos: list[str] = []
+        avisos: list[str] = [aviso_sensor] if aviso_sensor else []
         idx_prod = self.combo_producto.findData(r.producto)
         self.blockSignals(True)      # _on_principal/_on_sensor/params emiten adentro
         self._cargando = True        # el AOI se evalúa una vez, al final (set_descriptor limpia antes)
@@ -826,24 +928,17 @@ class PanelFormulario(QWidget):
             self.combo_sensor.blockSignals(True)
             self.combo_sensor.setCurrentIndex(
                 next(i for i in range(self.combo_sensor.count())
-                     if self.combo_sensor.itemData(i).collection_id == r.sensor))
+                     if self.combo_sensor.itemData(i).collection_id == sensor_id))
             self.combo_sensor.blockSignals(False)
             self._on_sensor()                         # máscara, escala nativa y límites de F1
 
-            ini_s, fin_s = catalogo.rango_fechas(r.sensor)
-            qmin = QDate.fromString(ini_s, "yyyy-MM-dd") if ini_s else QDate(1970, 1, 1)
-            qmax = QDate.fromString(fin_s, "yyyy-MM-dd") if fin_s else QDate.currentDate()
-            for de in (self.fecha_inicio, self.fecha_fin):
-                de.setDateRange(qmin, qmax)
             self.fecha_fin.setDate(QDate.fromString(r.fecha_fin, "yyyy-MM-dd"))
             self.fecha_inicio.setDate(QDate.fromString(r.fecha_inicio, "yyyy-MM-dd"))
-            if (self.fecha_inicio.date().toString("yyyy-MM-dd") != r.fecha_inicio
-                    or self.fecha_fin.date().toString("yyyy-MM-dd") != r.fecha_fin):
-                avisos.append("Fechas fuera de la disponibilidad del sensor: se ajustaron.")
             self._aplicar_limites_fechas()
 
             if self.chk_mascara.isEnabled():
                 self.chk_mascara.setChecked(r.mascara_nubes)
+                self._mascara_destildada = not r.mascara_nubes
             elif r.mascara_nubes:
                 avisos.append("El sensor no tiene máscara de nubes: se dejó desactivada.")
             if r.max_nubes_pct is not None:
@@ -929,6 +1024,16 @@ class PanelFormulario(QWidget):
             self.blockSignals(False)
         self.cambiado.emit()
         return avisos
+
+    def motivo_receta_incompleta(self) -> str:
+        """Texto para el visor/barra de estado cuando `receta_actual()` es None."""
+        err = self.ultimo_error()
+        if err:
+            return err
+        if self.selector_aoi.descriptor() is None:
+            return ("Falta la zona de estudio: dibujala en el mapa, cargá un archivo "
+                    "o ingresá coordenadas")
+        return self.motivo_bloqueo() or "Completá el formulario (índice, sensor y zona) para ver el script."
 
     def ultimo_error(self) -> str | None:
         """Motivo legible por el que la última `receta_actual` devolvió None (zona, fechas

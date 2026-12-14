@@ -11,6 +11,8 @@ def ventana(qtbot, mapa_stub, monkeypatch):
     monkeypatch.setattr(config, "hay_project_configurado", lambda: True)
     v = VentanaPrincipal()
     qtbot.addWidget(v)
+    from tests.helpers_indices import indice_inicial
+    indice_inicial(v)
     v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()   # el conteo nunca dispara en tests (no toca GEE)
     return v
@@ -56,20 +58,21 @@ def test_escala_manual_se_conserva_al_cambiar_sensor(ventana):
     assert f.spin_escala.value() == 77
 
 
-def test_min_calendarios_es_inicio_del_sensor(ventana):
+def test_fechas_antes_del_inicio_del_sensor_se_avisan_sin_recortar(ventana):
     f = ventana.form
     _indice_con(f, "COPERNICUS/S2_SR")
     _elegir_sensor(f, "COPERNICUS/S2_SR_HARMONIZED")
-    assert f.fecha_inicio.minimumDate() == QDate(2017, 3, 28)
-    assert f.fecha_fin.minimumDate() == f.fecha_inicio.date().addDays(1)
-    assert f.fecha_inicio.date() >= QDate(2017, 3, 28)
+    f.fecha_inicio.setDate(QDate(2016, 1, 1))
+    assert f.fecha_inicio.date() == QDate(2016, 1, 1)
+    assert "tiene datos desde 2017-03-28" in f.lbl_fechas.text()
 
 
-def test_fin_no_puede_quedar_antes_de_inicio(ventana):
+def test_fin_antes_de_inicio_no_se_corrige(ventana):
     f = ventana.form
     f.fecha_inicio.setDate(QDate.currentDate().addMonths(-2))
     f.fecha_fin.setDate(QDate.currentDate().addYears(-1))
-    assert f.fecha_fin.date() > f.fecha_inicio.date()
+    assert f.fecha_fin.date() == QDate.currentDate().addYears(-1)
+    assert f.motivo_bloqueo() == "La fecha Desde tiene que ser anterior a Hasta"
 
 
 def test_cambiar_bbox_actualiza_etiqueta(ventana):
@@ -103,46 +106,37 @@ def test_cambio_de_sensor_arma_la_receta_una_vez(ventana, monkeypatch):
     assert len(llamadas) == 1
 
 
-def test_max_calendarios_de_sensor_deprecado(ventana):
+def test_fecha_posterior_al_fin_de_sensor_deprecado_se_avisa(ventana):
     f = ventana.form
     _indice_con(f, "LANDSAT/LT05/C02")
     _elegir_sensor(f, "LANDSAT/LT05/C02")
-    assert f.fecha_fin.maximumDate() == QDate(2012, 5, 5)
+    f.fecha_inicio.setDate(QDate(2010, 1, 1))
+    f.fecha_fin.setDate(QDate(2013, 1, 1))
+    assert f.fecha_fin.date() == QDate(2013, 1, 1)
+    assert "tiene datos hasta 2012-05-05" in f.lbl_fechas.text()
 
 
-# ---------- Hasta >= Desde + 1 día, también en el borde del rango del sensor ----------
-
-def test_desde_igual_hasta_es_imposible(ventana):
+def test_desde_igual_hasta_es_invalido_y_no_se_toca(ventana):
     f = ventana.form
+    _bbox(ventana)
     d = QDate.currentDate().addMonths(-3)
     f.fecha_fin.setDate(d)
     f.fecha_inicio.setDate(d)
-    assert f.fecha_inicio.date() < f.fecha_fin.date()
-    f.fecha_inicio.setDate(QDate.currentDate().addMonths(-6))
-    f.fecha_fin.setDate(f.fecha_inicio.date())
-    assert f.fecha_fin.date() == f.fecha_inicio.date().addDays(1)
+    assert f.fecha_inicio.date() == f.fecha_fin.date() == d
+    assert f.receta_actual() is None
+    assert "anterior a Hasta" in f.ultimo_error()
 
 
 @pytest.mark.parametrize("sensor", ["LANDSAT/LT05/C02", "LANDSAT/LE07/C02", "LANDSAT/LC09/C02"])
-def test_cambiar_a_sensor_con_rango_acotado_deja_receta_valida(ventana, sensor):
-    """Con fechas fuera del rango del sensor, el clamp nunca deja Desde == Hasta."""
+def test_cambiar_a_sensor_con_rango_acotado_no_recorta_fechas(ventana, sensor):
     f = ventana.form
     _bbox(ventana)
     f.fecha_inicio.setDate(QDate(2015, 1, 1))
     f.fecha_fin.setDate(QDate.currentDate())
     _indice_con(f, sensor)
     _elegir_sensor(f, sensor)
-    assert f.fecha_inicio.date() < f.fecha_fin.date()
-    assert f.receta_actual() is not None and f.ultimo_error() is None
-
-
-def test_error_de_fechas_se_explica_en_vez_de_escapar(ventana, monkeypatch):
-    """Si el constraint fallara, receta_actual devuelve None con el motivo (no levanta)."""
-    f = ventana.form
-    _bbox(ventana)
-    monkeypatch.setattr(type(f.fecha_fin), "date", lambda self: QDate(2000, 1, 1))
-    assert f.receta_actual() is None
-    assert "al menos un día" in f.ultimo_error()
+    assert f.fecha_inicio.date() == QDate(2015, 1, 1) and f.fecha_fin.date() == QDate.currentDate()
+    assert f.receta_actual() is not None or f.ultimo_error()   # válida o con motivo visible
 
 
 # ---------- aviso de tamaño con nivel ----------

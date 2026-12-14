@@ -83,8 +83,7 @@ def _armar_receta_demo(ventana: VentanaPrincipal, app: QApplication, modo: str) 
     s.setCurrentIndex(next((i for i in range(s.count())
                             if s.itemData(i).collection_id == "COPERNICUS/S2_SR_HARMONIZED"), 0))
     desde, hasta = FECHAS[modo]
-    # Primero Desde (su máximo es Hasta - 1 día, que hoy queda lejos) y después Hasta:
-    # al revés, el mínimo de Hasta (Desde + 1 día) clampearía la fecha pedida.
+    # Las fechas no se corrigen solas: se fijan tal cual (el orden de asignación da igual).
     form.fecha_inicio.setDate(desde)
     form.fecha_fin.setDate(hasta)
     form.chk_mascara.setChecked(True)

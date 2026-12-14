@@ -151,6 +151,8 @@ def _ventana(qtbot, monkeypatch, con_project=True):
     monkeypatch.setattr(config, "hay_project_configurado", lambda: con_project)
     v = VentanaPrincipal()
     qtbot.addWidget(v)
+    from tests.helpers_indices import indice_inicial
+    indice_inicial(v)
     return v
 
 

@@ -163,7 +163,9 @@ def test_multi_select_lista_en_orden_y_description_compuesta():
 
 def test_multi_preview_muestra_solo_el_primer_indice():
     r = _receta(salida=Salida.PREVIEW, **_MULTI)
-    assert "Map.addLayer(img.select('NDVI'), {}, 'NDVI');" in dialecto_js.compilar(r)
+    js = dialecto_js.compilar(r)
+    assert "Map.addLayer(img.select('NDVI'), {min: 0, max: 1, palette: [" in js and "'NDVI');" in js
+    assert "Map.addLayer(img.select('EVI')" not in js and "Map.centerObject(aoi);" in js
     assert "img.select('NDVI').getMapId" in dialecto_python.compilar(r)
 
 
@@ -267,12 +269,14 @@ def test_serie_reemplaza_reductor_clip_y_salida(dialecto):
 
 def test_serie_prefijo_identico_al_de_imagen():
     """Colección, nubes, máscara, escala e índices: mismo texto que la receta imagen."""
-    for d, corte in ((dialecto_js, "var periodos"), (dialecto_python, "periodos = [")):
+    for d, corte in ((dialecto_js, "// Serie temporal"), (dialecto_python, "# Serie temporal")):
         kw = dict(SERIE_ANUAL)
         img = d.compilar(_receta(**{k: v for k, v in kw.items() if k not in ("producto", "periodo")}))
         serie = d.compilar(_receta(**kw))
-        prefijo = serie[:serie.index(corte)]
-        assert img.startswith(prefijo)
+        # el encabezado (resumen de la receta) difiere por la salida: se compara desde la zona de estudio
+        ini = "Zona de estudio"
+        prefijo = serie[serie.index(ini):serie.index(corte)]
+        assert img[img.index(ini):].startswith(prefijo)
 
 
 @pytest.mark.parametrize("dialecto", [dialecto_js, dialecto_python], ids=["js", "py"])
@@ -294,3 +298,14 @@ def test_preview_python_sin_comentario_residual_de_fase():
     """D3 (decisión 3 del PRD): el dialecto no menciona fases internas."""
     r = _receta(indices=["kNDVI"], salida=Salida.PREVIEW, mascara_nubes=False)
     assert "F3b" not in dialecto_python.compilar(r)
+
+
+def test_script_se_explica_solo():
+    """F2 pulido: encabezado en castellano, init de Python con proyecto, mapa en JS, coords a 6 decimales."""
+    r = _receta(geometria={"type": "Polygon", "coordinates": [[[-58.06500000000006, -34.6], [-58.4, -34.6],
+                                                            [-58.4, -34.5], [-58.06500000000006, -34.6]]]})
+    js, py = dialecto_js.compilar(r), dialecto_python.compilar(r)
+    assert js.startswith("// Generado con GEE Recipe Builder. Pegalo en https://code.earthengine.google.com")
+    assert "Map.centerObject(aoi);" in js and "Map.addLayer(" in js and "cambiá las fechas de filterDate" in js
+    assert "-58.065," in js and "-58.065," in py and "00000" not in js.split("var aoi")[1].split("\n")[0]
+    assert "ee.Initialize(project=" in py and "ee.Initialize()" not in py and "pip install earthengine-api eemont" in py

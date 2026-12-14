@@ -149,7 +149,7 @@ def test_sensores_son_la_interseccion(ventana):
     _principal(f, "NDVI")
     _tildar(f, "EVI")
     ids = [f.combo_sensor.itemData(i).collection_id for i in range(f.combo_sensor.count())]
-    assert ids == [s.collection_id for s in catalogo.sensores_para_indices(["NDVI", "EVI"])]
+    assert ids == [s.collection_id for s in catalogo.sensores_ofrecidos(["NDVI", "EVI"])]
     assert "MODIS/006/MOD09GQ" in [s.collection_id for s in catalogo.sensores_para("NDVI")]
     assert "MODIS/006/MOD09GQ" not in ids
 

@@ -1,5 +1,7 @@
 """Modelo de receta: el input único del CompiladorReceta."""
 from __future__ import annotations
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -35,6 +37,20 @@ def nombre_bandas(indices) -> str:
     """Nombre compuesto de las bandas: `'-'.join(indices)`. Con un solo índice es
     el short_name tal cual ('-' deja '_' libre para separar fechas en el nombre)."""
     return "-".join(indices)
+
+
+_FECHAS_TOLERADAS: ContextVar[bool] = ContextVar("fechas_toleradas", default=False)
+
+
+@contextmanager
+def tolerar_fechas_invertidas():
+    """Solo para cargar una receta guardada en el formulario (que muestra el error de fechas):
+    la Receta que se ejecuta sigue exigiendo Desde < Hasta."""
+    token = _FECHAS_TOLERADAS.set(True)
+    try:
+        yield
+    finally:
+        _FECHAS_TOLERADAS.reset(token)
 
 
 @dataclass(frozen=True)
@@ -96,7 +112,7 @@ class Receta:
         # cronológica. La UI ya impide el estado; esto cubre recetas armadas por código o
         # cargadas desde JSON. filterDate excluye la fecha final: Hasta == Desde da 0 escenas.
         # La elevación no usa fechas: no se validan.
-        if not elev and self.fecha_fin <= self.fecha_inicio:
+        if not elev and self.fecha_fin <= self.fecha_inicio and not _FECHAS_TOLERADAS.get():
             raise RangoFechasInvalido(
                 f"El rango de fechas no es válido: 'Hasta' ({self.fecha_fin}) tiene que ser "
                 f"al menos un día posterior a 'Desde' ({self.fecha_inicio}); la fecha "
