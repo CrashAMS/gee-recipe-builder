@@ -16,11 +16,14 @@ from app import recientes
 from app.dominio.errores import ColumnaTablaEnConflicto, DemasiadosPeriodos, RecetaJSONInvalida
 from app.dominio.periodos import periodos
 from app.dominio import catalogo, tabla_poligonos
+from app.dominio.catalogo import elevacion
 from app.dominio.receta import Producto, Salida, nombre_bandas
 from app.dominio.receta_json import a_json, desde_json
 from app.gee import config
 from app.gee.exportador import ConfigExportTabla
-from app.mapa.preview import PALETAS, etiqueta_paleta, paleta_por_dominio, vis_para_leyenda
+from app.mapa.preview import (
+    PALETAS, etiqueta_paleta, paleta_por_derivado, paleta_por_dominio, vis_para_leyenda,
+)
 from app.mapa.widget_mapa import QtWebEngineNoDisponible, WidgetMapa
 from app.ui import tema
 from app.ui.dialogos.dialogo_export import DialogoExportDrive
@@ -71,6 +74,13 @@ _TEXTO_EJECUTAR = {
 }
 _TEXTO_PREVIEW_INICIAL = "Completá la receta y refrescá para ver el índice sobre el mapa."
 _MENSAJE_LISTO = "Listo. Armá la receta: el script se actualiza en vivo."
+
+
+def _nombre_base(receta) -> str:
+    """Nombre sugerido de archivo: bandas + fechas; en elevación (sin fechas) bandas + DEM."""
+    if receta.fuente == elevacion.FUENTE_ELEVACION:
+        return f"{nombre_bandas(receta.indices)}_{receta.sensor}"
+    return f"{nombre_bandas(receta.indices)}_{receta.fecha_inicio}_{receta.fecha_fin}"
 
 
 def _etiqueta(texto: str) -> QLabel:
@@ -419,7 +429,9 @@ class VentanaPrincipal(QMainWindow):
         try:
             self.combo_banda.clear()
             for sn in indices:
-                self.combo_banda.addItem(sn, sn)
+                # elevación: el dato es el nombre de la banda; el texto, su rótulo de UI
+                rotulo = elevacion.rotulo_derivado(sn) if self.form._es_elev() else sn
+                self.combo_banda.addItem(rotulo, sn)
             if actual in indices:
                 self.combo_banda.setCurrentIndex(indices.index(actual))
         finally:
@@ -442,11 +454,19 @@ class VentanaPrincipal(QMainWindow):
     def _sincronizar_paleta_dominio(self) -> None:
         """La paleta vuelve al default del dominio solo si el dominio de la banda previsualizada cambió."""
         banda = self._banda_preview()
-        ind = catalogo.cargar_catalogo().get(banda) if banda else self.form._indice_actual()
-        if ind is None or ind.application_domain == self._dominio_paleta:
+        if self.form._es_elev():
+            if banda is None:
+                return
+            clave, nombre = f"elevacion:{banda}", paleta_por_derivado(banda)
+        else:
+            ind = catalogo.cargar_catalogo().get(banda) if banda else self.form._indice_actual()
+            if ind is None:
+                return
+            clave, nombre = ind.application_domain, paleta_por_dominio(ind.application_domain)
+        if clave == self._dominio_paleta:
             return
-        self._dominio_paleta = ind.application_domain
-        pos = self.combo_paleta.findData(paleta_por_dominio(ind.application_domain))
+        self._dominio_paleta = clave
+        pos = self.combo_paleta.findData(nombre)
         self.combo_paleta.blockSignals(True)
         self.combo_paleta.setCurrentIndex(pos)
         self.combo_paleta.blockSignals(False)
@@ -611,7 +631,7 @@ class VentanaPrincipal(QMainWindow):
         except ColumnaTablaEnConflicto as e:
             QMessageBox.warning(self, "Columna en conflicto", str(e))
             return
-        nombre = f"tabla_{nombre_bandas(receta.indices)}_{receta.fecha_inicio}_{receta.fecha_fin}"
+        nombre = f"tabla_{_nombre_base(receta)}"
         if tabla_poligonos.es_local(receta.features):
             destino, _ = QFileDialog.getSaveFileName(self, "Guardar tabla CSV", f"{nombre}.csv",
                                                      "CSV (*.csv)")
@@ -675,7 +695,7 @@ class VentanaPrincipal(QMainWindow):
         imagen, region = payload
         self.statusBar().showMessage("Imagen lista: completá el diálogo de export.")
         receta = self._receta_export_en_curso
-        nombre = f"{nombre_bandas(receta.indices)}_{receta.fecha_inicio}_{receta.fecha_fin}"
+        nombre = _nombre_base(receta)
         dlg = DialogoExportDrive(imagen, region, self.gestor_exports, sugerencia_nombre=nombre,
                                  scale=receta.escala, parent=self)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -758,7 +778,8 @@ class VentanaPrincipal(QMainWindow):
         sin receta o sin Cloud project (igual que el preview no interactivo). Los errores van
         a `lbl_conteo`, nunca a un diálogo."""
         receta = self.form.receta_actual()
-        if receta is None or not config.hay_project_configurado():
+        if (receta is None or not config.hay_project_configurado()
+                or receta.fuente == elevacion.FUENTE_ELEVACION):   # un DEM no tiene escenas que contar
             self._gen_conteo += 1       # invalida cualquier conteo en vuelo
             self.form.lbl_conteo.setText("")
             return

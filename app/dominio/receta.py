@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from app.dominio.catalogo import elevacion as _elev
 from app.dominio.errores import RangoFechasInvalido
 
 
@@ -54,6 +55,8 @@ class Receta:
     # FeatureCollection GeoJSON (4326) con los polígonos de la tabla; solo con tabla_poligonos.
     # `geometria` sigue siendo la unión disuelta (filterBounds/clip).
     features: dict | None = None
+    # "espectral" (default, recetas viejas) | "elevacion": sensor = id de DEM, indices = derivados.
+    fuente: str = _elev.FUENTE_ESPECTRAL
 
     def __post_init__(self):
         """Coacciona `composicion`/`salida`/`producto` a sus enums si llegan como str
@@ -74,10 +77,26 @@ class Receta:
             raise ValueError(f"indices tiene duplicados: {', '.join(repetidos)}.")
         if not isinstance(ind, list):
             object.__setattr__(self, "indices", list(ind))
+        if self.fuente not in _elev.FUENTES:
+            raise ValueError(
+                f"fuente debe ser una de {', '.join(_elev.FUENTES)}; recibí {self.fuente!r}.")
+        elev = _elev.es_elevacion(self.fuente)
+        if elev:
+            _elev.validar_dem(self.sensor)
+            _elev.validar_derivados(ind)
+            if self.mascara_nubes:
+                raise ValueError("La máscara de nubes no aplica a la elevación.")
+            if self.max_nubes_pct is not None:
+                raise ValueError("El filtro de nubes no aplica a la elevación.")
+            if self.periodo is not None or str(getattr(self.producto, "value", self.producto)) \
+                    == Producto.SERIE_TEMPORAL.value:
+                raise ValueError(
+                    "La elevación no admite serie temporal: elegí imagen o tabla por polígono.")
         # Fechas ISO 'YYYY-MM-DD' de ancho fijo: la comparación de strings coincide con la
         # cronológica. La UI ya impide el estado; esto cubre recetas armadas por código o
         # cargadas desde JSON. filterDate excluye la fecha final: Hasta == Desde da 0 escenas.
-        if self.fecha_fin <= self.fecha_inicio:
+        # La elevación no usa fechas: no se validan.
+        if not elev and self.fecha_fin <= self.fecha_inicio:
             raise RangoFechasInvalido(
                 f"El rango de fechas no es válido: 'Hasta' ({self.fecha_fin}) tiene que ser "
                 f"al menos un día posterior a 'Desde' ({self.fecha_inicio}); la fecha "

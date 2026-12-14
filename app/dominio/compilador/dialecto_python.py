@@ -1,4 +1,5 @@
 """Receta -> script Python (earthengine-api + eemont), renderizando el plan neutral."""
+from app.dominio.catalogo import elevacion as _elev
 from app.dominio.receta import Receta
 from app.dominio.receta import Salida as DestinoSalida
 from app.dominio.compilador.base import geojson_py, reducer_tabla_py, reductor
@@ -15,7 +16,7 @@ def _params_kwargs(parametros: tuple[tuple[str, float], ...]) -> str:
 _RENDERIZA = frozenset({
     TipoPaso.FUENTE, TipoPaso.FILTRO_FECHAS, TipoPaso.FILTRO_NUBES, TipoPaso.MASCARA,
     TipoPaso.ESCALA, TipoPaso.INDICES, TipoPaso.REDUCTOR, TipoPaso.SALIDA, TipoPaso.SERIE,
-    TipoPaso.TABLA})
+    TipoPaso.TABLA, TipoPaso.TERRENO})
 
 
 def _banda(bandas: tuple[str, ...]) -> str:
@@ -91,8 +92,37 @@ def _tabla(t: Tabla) -> list[str]:
     return lineas
 
 
+def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
+    """Elevación: DEM -> ee.Terrain.products -> bandas en español -> clip; cola como el resto."""
+    fuente = plan.paso(TipoPaso.FUENTE)
+    terreno = plan.paso(TipoPaso.TERRENO)
+    dem = _elev.DEMS[terreno.dem]
+    lineas = [f"aoi = ee.Geometry({geojson_py(fuente.geometria)})"]
+    if dem.es_coleccion:
+        lineas += [f"# {dem.rotulo}: mosaico de tiles sobre el AOI",
+                   f"tiles = ee.ImageCollection({dem.id_gee!r})",
+                   f"dem = (tiles.filterBounds(aoi).select({dem.banda!r}).mosaic()",
+                   f"       .setDefaultProjection(tiles.first().select({dem.banda!r}).projection()))"]
+    else:
+        lineas += [f"# {dem.rotulo}", f"dem = ee.Image({dem.id_gee!r}).select({dem.banda!r})"]
+    lineas.append("dem = dem.rename('elevation')")
+    cuerpo = [
+        "# Derivados de terreno (ee.Terrain), con nombres de banda en español",
+        "terreno = (ee.Terrain.products(dem)",
+        f"           .select({list(_elev.BANDAS_TERRAIN)!r}, {list(_elev.BANDAS_DERIVADOS)!r}))",
+        f"img = terreno.select({list(terreno.derivados)!r}).clip(aoi)"]
+    segs: list[Segmento] = [((), ["import ee", "ee.Initialize()", ""]),
+                            ((TipoPaso.FUENTE,), lineas), ((TipoPaso.TERRENO,), cuerpo)]
+    tabla = plan.paso(TipoPaso.TABLA)
+    segs.append(((TipoPaso.TABLA,), _tabla(tabla)) if tabla
+                else ((TipoPaso.SALIDA,), _cola_salida(plan)))
+    return segs
+
+
 def segmentos(plan: PlanCompilacion) -> list[Segmento]:
     verificar_tipos(plan, _RENDERIZA)
+    if plan.paso(TipoPaso.TERRENO):
+        return _segmentos_elevacion(plan)
     fuente = plan.paso(TipoPaso.FUENTE)
     fechas = plan.paso(TipoPaso.FILTRO_FECHAS)
     nubes = plan.paso(TipoPaso.FILTRO_NUBES)

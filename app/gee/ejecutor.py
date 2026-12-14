@@ -6,6 +6,7 @@ import eemont  # noqa: F401  (monkeypatcha ee.ImageCollection / ee.Image)
 
 from app.dominio import estimador  # F1 [HALLAZGO-1.4] — ver nota abajo
 from app.dominio import tabla_poligonos as _tabla
+from app.dominio.catalogo import elevacion as _elev
 from app.dominio.catalogo.sensores import PERFILES
 from .descarga import descargar_imagen
 from .errores import ColeccionVacia, DescargaExcedeLimite, ErrorEjecucionGEE
@@ -37,6 +38,7 @@ class SolicitudEjecucion:
     params_indice: dict = field(default_factory=dict)
     propiedad_nubes: str | None = None   # propiedad GEE de % nubes (viene del perfil de sensor)
     max_nubes_pct: int | None = None     # descarta escenas con nubes >= X %; None = sin filtro
+    fuente: str = "espectral"            # "elevacion": collection_id = id de DEM, indices = derivados
 
 
 def _coleccion_base(sol: SolicitudEjecucion) -> "ee.ImageCollection":
@@ -111,8 +113,33 @@ def _validar_reduccion(sol: SolicitudEjecucion) -> None:
         raise ValueError(f"Reducción no soportada: {sol.reduccion!r} (opciones: {list(_REDUCTORES)})")
 
 
+def _dem(sol: SolicitudEjecucion) -> "ee.Image":
+    """Imagen DEM con la banda renombrada a 'elevation'. GLO30 es una colección de tiles:
+    mosaico + proyección de un tile (ee.Terrain necesita la proyección para la escala real)."""
+    dem = _elev.validar_dem(sol.collection_id)
+    if dem.es_coleccion:
+        tiles = ee.ImageCollection(dem.id_gee)
+        img = (tiles.filterBounds(sol.aoi).select(dem.banda).mosaic()
+               .setDefaultProjection(tiles.first().select(dem.banda).projection()))
+    else:
+        img = ee.Image(dem.id_gee).select(dem.banda)
+    return img.rename("elevation")
+
+
+def construir_imagen_elevacion(sol: SolicitudEjecucion) -> "ee.Image":
+    """DEM → ee.Terrain.products → bandas en español (`elevacion`, `pendiente`, `orientacion`,
+    `sombreado`) → select de los pedidos (en orden) → clip. Mismo contrato que `construir_imagen`."""
+    _elev.validar_derivados(sol.indices)
+    terreno = ee.Terrain.products(_dem(sol)).select(
+        list(_elev.BANDAS_TERRAIN), list(_elev.BANDAS_DERIVADOS))
+    return terreno.select(list(sol.indices)).clip(sol.aoi)
+
+
 def construir_imagen(sol: SolicitudEjecucion) -> ee.Image:
-    """Pipeline [decisión #9]: mask → scale → index (por imagen) → reduce → select → clip."""
+    """Pipeline [decisión #9]: mask → scale → index (por imagen) → reduce → select → clip.
+    Con `sol.fuente == "elevacion"` despacha a `construir_imagen_elevacion`."""
+    if _elev.es_elevacion(sol.fuente):
+        return construir_imagen_elevacion(sol)
     _validar_reduccion(sol)
     base, filtrada = _coleccion_filtrada(sol)
     _verificar_no_vacia(sol, base, filtrada)      # aborto temprano: mensaje claro, no BandaAusente
