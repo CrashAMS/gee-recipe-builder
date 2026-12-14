@@ -65,18 +65,26 @@ def test_activar_y_desactivar_muestra_el_par_despues_y_rotula(ventana):
     assert not f._form_resto.isRowVisible(f.fecha_inicio_2) and f.lbl_desde.text() == "Desde"
 
 
-def test_defaults_despues_es_el_periodo_actual_y_antes_un_anio_antes(ventana):
+def test_defaults_sin_editar_despues_es_el_periodo_actual_y_antes_un_anio_antes(ventana):
     f = ventana.form
-    _fechas(f, "2023-03-01", "2023-06-01", "2024-01-01", "2024-02-01")  # se pisan al activar
-    _fechas(f, "2023-03-01", "2023-06-01", "2023-03-01", "2023-06-01")
+    ini, fin = f.fecha_inicio.date(), f.fecha_fin.date()          # los de arranque, sin tocar
     _comparar(ventana)
-    assert (f.fecha_inicio_2.date().toString("yyyy-MM-dd"),
-            f.fecha_fin_2.date().toString("yyyy-MM-dd")) == ("2023-03-01", "2023-06-01")
-    assert (f.fecha_inicio.date().toString("yyyy-MM-dd"),
-            f.fecha_fin.date().toString("yyyy-MM-dd")) == ("2022-03-01", "2022-06-01")
+    assert (f.fecha_inicio_2.date(), f.fecha_fin_2.date()) == (ini, fin)
+    assert (f.fecha_inicio.date(), f.fecha_fin.date()) == (ini.addYears(-1), fin.addYears(-1))
     assert f.motivo_bloqueo() is None
     r = f.receta_actual()
-    assert r.producto is Producto.COMPARACION and r.fecha_inicio_2 == "2023-03-01"
+    assert r.producto is Producto.COMPARACION
+
+
+def test_fechas_editadas_se_conservan_y_despues_arranca_donde_termina_antes(ventana):
+    f = ventana.form
+    _fechas(f, "2023-03-01", "2023-06-01", "2023-03-01", "2023-06-01")
+    _comparar(ventana)
+    assert (f.fecha_inicio.date().toString("yyyy-MM-dd"),
+            f.fecha_fin.date().toString("yyyy-MM-dd")) == ("2023-03-01", "2023-06-01")
+    assert f.fecha_inicio_2.date().toString("yyyy-MM-dd") == "2023-06-01"
+    assert f.fecha_fin_2.date().toString("yyyy-MM-dd") == "2023-09-01"
+    assert f.motivo_bloqueo() is None
 
 
 def test_defaults_con_periodo_largo_no_se_superponen(ventana):

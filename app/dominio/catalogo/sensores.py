@@ -266,3 +266,69 @@ def tooltip_sensor(p: PerfilSensor) -> str:
     if "T2" in cid.split("/")[-1]:
         nota = (nota + " Tier 2: menor calidad geométrica.").strip()
     return "; ".join(partes).capitalize() + "." + (f" {nota}" if nota else "")
+
+
+# --- Fechas: qué sensores sirven y cómo se explican ---
+def _es_tier2(p: PerfilSensor) -> bool:
+    return "T2" in p.collection_id.split("/")[-1]
+
+
+def nombre_corto(p: PerfilSensor) -> str:
+    """Nombre para frases: sin 'C2 L2 (T1)' ni aclaraciones entre paréntesis ('Landsat 8')."""
+    cid = p.collection_id
+    if cid.startswith("LANDSAT/"):
+        return " ".join(p.display_name.split()[:2])
+    if cid.startswith("COPERNICUS/"):
+        return "Sentinel-2 " + ("TOA" if cid in ("COPERNICUS/S2", "COPERNICUS/S2_HARMONIZED") else "SR")
+    return p.display_name
+
+
+def cubre_periodo(p: PerfilSensor, ini: str, fin: str, hoy: str | None = None) -> bool:
+    """True si [ini, fin] (ISO) cae dentro de lo que tiene el sensor. Sin fecha_fin = hasta hoy."""
+    if p.fecha_inicio and (ini < p.fecha_inicio or fin < p.fecha_inicio):
+        return False
+    if p.fecha_fin and (ini > p.fecha_fin or fin > p.fecha_fin):
+        return False
+    if hoy is not None and not p.fecha_fin and fin > hoy:
+        return False
+    return True
+
+
+def sensores_que_cubren(perfiles: list[PerfilSensor], periodos: list[tuple[str, str]]) -> list[PerfilSensor]:
+    """Perfiles ofrecibles (sin deprecadas ni Tier 2) que cubren TODOS los períodos (ISO), en el
+    orden de `ordenar_para_ui`, con los TOA (sin corrección atmosférica) al final: para índices
+    conviene sugerir primero un SR."""
+    cubren = [p for p in ofrecibles(perfiles) if not _es_tier2(p)
+              and all(cubre_periodo(p, a, b) for a, b in periodos)]
+    return sorted(cubren, key=lambda p: p.collection_id in ("COPERNICUS/S2", "COPERNICUS/S2_HARMONIZED"))
+
+
+def _fecha_legible(iso: str) -> str:
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}"
+
+
+def descripcion_sensor(p: PerfilSensor) -> str:
+    """Texto visible bajo el combo de sensor: resolución, desde cuándo hay datos y qué es SR/TOA."""
+    cid = p.collection_id
+    partes = []
+    if p.escala_nativa_m:
+        partes.append(f"resolución {p.escala_nativa_m} m")
+    if p.fecha_inicio:
+        partes.append(f"datos desde {_fecha_legible(p.fecha_inicio)}"
+                      + (f" hasta {_fecha_legible(p.fecha_fin)}" if p.fecha_fin else ""))
+    texto = (" · ".join(partes)).capitalize() + "." if partes else ""
+    if cid in ("COPERNICUS/S2", "COPERNICUS/S2_HARMONIZED"):
+        nota = ("TOA = sin corrección atmosférica: los valores incluyen la atmósfera; los índices "
+                "dan algo distinto que con SR.")
+    elif cid.startswith("COPERNICUS/") or "_L2" in cid or "_SR" in cid or "/MOD09" in cid \
+            or "/MYD09" in cid or "/MCD43" in cid:
+        nota = ("SR = reflectancia de superficie: la imagen ya viene corregida por el efecto de la "
+                "atmósfera (bruma, vapor de agua). Es lo que conviene para calcular índices.")
+    else:
+        nota = ""
+    if "HARMONIZED" in cid:
+        nota += (" Harmonizado: corrige un salto en los valores que ESA introdujo en enero de 2022, "
+                 "para que fechas de antes y después sean comparables.")
+    if _es_tier2(p):
+        nota += " Tier 2: menor calidad geométrica."
+    return (texto + " " + nota.strip()).strip()

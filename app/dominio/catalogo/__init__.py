@@ -7,6 +7,7 @@ from app.dominio.catalogo.indices import (
 from app.dominio.catalogo.sensores import (
     PERFILES, sensores_con_mascara, PerfilSensor, equivalente_vigente, es_deprecada,
     ofrecibles, elegir_default, tooltip_sensor,
+    sensores_que_cubren, descripcion_sensor, nombre_corto,
 )
 
 
