@@ -111,7 +111,7 @@ class PanelFormulario(QWidget):
             self.combo_dominio.addItem(catalogo.etiqueta_dominio(dom), dom)
         # Única forma de elegir índices: tildar en la lista. El primero tildado es el principal.
         self.lista_indices = QListWidget()
-        self.lista_indices.setFixedHeight(110)
+        self.lista_indices.setFixedHeight(260)  # ~10 filas: es el control principal del paso 1
         # Nombres largos del catálogo: se eliden con "…" (el completo está en la descripción)
         # en vez de sumar una barra horizontal a una lista de 110 px.
         self.lista_indices.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -127,7 +127,7 @@ class PanelFormulario(QWidget):
         self._aplicar_filtro(primero)
         self.lbl_desc = QLabel()
         self.lbl_desc.setWordWrap(True)
-        self.lbl_desc.setProperty("rol", "ayuda")
+        self.lbl_desc.setProperty("rol", "descripcion")
         self.panel_params = PanelParametros()
         f_idx.addRow("Buscar", self.edit_buscar)
         f_idx.addRow("Dominio", self.combo_dominio)

@@ -83,6 +83,7 @@ class ChipsIndices(QWidget):
     def set_indices(self, indices: list[str]) -> None:
         for c in self._chips:
             self._flujo.removeWidget(c)
+            c.hide()             # deleteLater espera al event loop: sin esto se ve un frame encimado
             c.deleteLater()
         self._chips = []
         self._flujo.removeWidget(self._vacio)
@@ -99,6 +100,8 @@ class ChipsIndices(QWidget):
             chip.setToolTip(
                 ("Principal: define sensor y parámetros. " if pos == 0 else "") + "Clic para quitar")
             chip.clicked.connect(lambda _=False, s=sn: self.quitar.emit(s))
+            # Sin pulir, sizeHint no incluye padding/fuente del QSS y los chips se pisan.
+            chip.ensurePolished()
             self._flujo.addWidget(chip)
             chip.show()
             self._chips.append(chip)

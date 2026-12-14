@@ -220,6 +220,7 @@ QLabel#pasoTitulo {{ font-weight: 600; font-size: 11pt; color: {TEXTO}; }}
 QLabel#tituloSeccion {{ font-weight: 600; font-size: 11pt; color: {TEXTO}; }}
 QLabel[rol="secundario"] {{ color: {TEXTO_SECUNDARIO}; }}
 QLabel[rol="ayuda"] {{ color: {TEXTO_SECUNDARIO}; font-size: 9pt; }}
+QLabel[rol="descripcion"] {{ color: {TEXTO_SECUNDARIO}; font-size: 10pt; }}
 QLabel[rol="subtitulo"] {{ color: {TEXTO}; font-weight: 600; }}
 QFrame#panelVisor, QFrame#panelMapa {{ background: {SUPERFICIE}; border: 1px solid {BORDE};
                                        border-radius: {RADIO + 2}px; }}
@@ -272,7 +273,7 @@ QListWidget, QTableWidget, QTableView {{
     selection-background-color: {SELECCION}; selection-color: {TEXTO};
 }}
 QListWidget {{ padding: 4px; }}
-QListWidget::item {{ padding: 3px 4px; border-radius: 4px; }}
+QListWidget::item {{ padding: 5px 6px; border-radius: 4px; font-size: 10.5pt; }}
 QListWidget::item:hover {{ background: {SUPERFICIE}; }}
 QListWidget::item:selected {{ background: {SELECCION}; color: {TEXTO}; }}
 QListWidget::item:disabled {{ color: {TEXTO_DESHABILITADO}; }}
@@ -311,7 +312,7 @@ QPushButton[variant="primario"][tamano="normal"] {{ font-size: 10pt; min-height:
 /* Chips de los índices elegidos (ChipsIndices): el principal lleva borde de acento */
 QPushButton[rol="chip"] {{
     background: {SELECCION}; color: {TEXTO}; border: 1px solid {BORDE_FUERTE};
-    border-radius: 11px; padding: 2px 10px; min-height: 18px; font-size: 9pt; }}
+    border-radius: 12px; padding: 4px 12px; min-height: 20px; font-size: 10pt; }}
 QPushButton[rol="chip"][principal="true"] {{ border-color: {ACENTO}; }}
 QPushButton[rol="chip"]:hover {{ border-color: {ERROR}; color: {TEXTO}; }}
 
