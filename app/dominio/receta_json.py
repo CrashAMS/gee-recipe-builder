@@ -59,6 +59,16 @@ def _validar_tipos(k: dict) -> None:
             date.fromisoformat(k[nombre])
         except ValueError as e:
             raise RecetaJSONInvalida(f"'{nombre}' debe ser una fecha yyyy-MM-dd ({k[nombre]!r}).") from e
+    for nombre in ("fecha_inicio_2", "fecha_fin_2"):     # período "después" (comparación)
+        if k.get(nombre) is None:
+            continue
+        try:
+            if not isinstance(k[nombre], str):
+                raise ValueError
+            date.fromisoformat(k[nombre])
+        except ValueError as e:
+            raise RecetaJSONInvalida(
+                f"'{nombre}' debe ser una fecha yyyy-MM-dd o null ({k[nombre]!r}).") from e
     if not isinstance(k["mascara_nubes"], bool):
         raise RecetaJSONInvalida("'mascara_nubes' debe ser true o false.")
     if "escala" in k and (isinstance(k["escala"], bool) or not isinstance(k["escala"], int)):

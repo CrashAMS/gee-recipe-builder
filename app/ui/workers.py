@@ -11,7 +11,7 @@ from app.dominio import catalogo, serie_csv, tabla_poligonos
 from app.dominio.errores import DominioError, FiltroNubesNoDisponible
 from app.dominio.periodos import periodos
 from app.dominio.serie_csv import FilaSerie
-from app.dominio.receta import Receta
+from app.dominio.receta import Producto, Receta, bandas_comparacion
 from app.gee import auth, config, ejecutor
 from app.gee.auth import ErrorAuthGEE
 from app.gee.errores import ErrorEjecucionGEE
@@ -45,6 +45,8 @@ def solicitud_desde_receta(receta: Receta) -> "ejecutor.SolicitudEjecucion":
         propiedad_nubes=prop_nubes,
         max_nubes_pct=receta.max_nubes_pct,
         fuente=receta.fuente,
+        fecha_inicio_2=receta.fecha_inicio_2,      # solo con producto comparación (None en el resto)
+        fecha_fin_2=receta.fecha_fin_2,
     )
 
 
@@ -126,22 +128,29 @@ class WorkerPreview(QRunnable):
     @Slot()
     def run(self) -> None:
         try:
-            from app.mapa.preview import VIS_PARAMS_DEFAULT, url_tiles_para
+            from app.mapa.preview import VIS_PARAMS_DEFAULT, es_banda_diferencia, url_tiles_para
 
             _sesion(self.project_id, self.interactivo)
             sol = solicitud_desde_receta(self.receta)
             imagen = ejecutor.construir_imagen(sol)
-            banda = self.banda if self.banda is not None else self.receta.indices[0]
-            if banda not in self.receta.indices:
-                raise ValueError(f"La banda '{banda}' no está en la receta ({self.receta.indices}).")
+            comparar = self.receta.producto is Producto.COMPARACION
+            validas = bandas_comparacion(self.receta.indices) if comparar else self.receta.indices
+            banda = self.banda if self.banda is not None else (validas[2] if comparar else validas[0])  # comparación: dX del primero
+            if banda not in validas:
+                raise ValueError(f"La banda '{banda}' no está en la receta ({validas}).")
             imagen = imagen.select(banda)    # el stretch y getMapId ven una sola banda
+            dif = comparar and es_banda_diferencia(banda)
             if self.vis_params is not None:
                 resultado = url_tiles_para(imagen, self.vis_params, auto_stretch=False)
             else:
                 base = dict(VIS_PARAMS_DEFAULT)
                 if self.paleta:
                     base["palette"] = list(self.paleta)
-                resultado = url_tiles_para(imagen, base, auto_stretch=True)
+                if dif:    # rango fijo simétrico (vis_diferencia): respaldo si el stretch simétrico falla
+                    from app.dominio.compilador.comentarios import vis_diferencia
+                    base["min"], base["max"], _ = vis_diferencia(banda[1:])
+                extra = {"simetrico": True} if dif else {}
+                resultado = url_tiles_para(imagen, base, auto_stretch=True, **extra)
             self.senales.terminado.emit(resultado)
         except SinSesionSilenciosa:
             pass   # disparo automático sin sesión: en silencio, sin OAuth ni diálogo

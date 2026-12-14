@@ -143,6 +143,24 @@ _SINONIMOS_DOMINIO: dict[str, str] = {
 POLARIDAD_INVERTIDA: frozenset[str] = frozenset(
     {"BAI", "BAIM", "BAIS2", "MIRBI", "NBRSWIR", "NBRplus"})
 
+def resta_antes_menos_despues(short_name: str) -> bool:
+    """Regla de la diferencia en la comparación antes/después (producto "comparacion").
+
+    CONVENCIÓN DOCUMENTADA: por defecto `dX = X_despues - X_antes`. Excepción: los índices de
+    quemado con polaridad normal (NBR, NBR2 y el resto del dominio "burn" que NO está en
+    POLARIDAD_INVERTIDA) usan `dX = X_antes - X_despues`, la convención estándar del dNBR
+    (Key & Benson 2006: positivo = más quemado). Los de polaridad invertida (BAI, MIRBI...) ya
+    suben con el quemado: quedan con la resta por defecto. Los índices fuera del catálogo
+    (no deberían llegar) también."""
+    ind = cargar_catalogo().get(short_name)
+    return bool(ind) and ind.application_domain == "burn" and short_name not in POLARIDAD_INVERTIDA
+
+
+def nombre_diferencia(short_name: str) -> str:
+    """Banda de la diferencia en la imagen de comparación: 'NBR' -> 'dNBR'."""
+    return f"d{short_name}"
+
+
 # ASIGNACIÓN DEL PROYECTO (no sale de una fuente): índices de uso frecuente por dominio,
 # marcados con ★ y ordenados primero cuando hay búsqueda o dominio elegido.
 ESTANDAR_POR_DOMINIO: dict[str, tuple[str, ...]] = {

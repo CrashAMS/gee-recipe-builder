@@ -239,8 +239,8 @@ _DEFS_ESCALA: dict[str, str] = {
 
 # Imports del render sobre el plan neutral (F6a): debajo de la zona congelada a propósito.
 from app.dominio.compilador.plan import (  # noqa: E402
-    PlanCompilacion, Segmento, Serie, Tabla, TipoPaso, construir_plan, unir,
-    verificar_tipos)
+    Diferencia, PlanCompilacion, Segmento, Serie, Tabla, TipoPaso, construir_plan,
+    unir, verificar_tipos)
 from app.dominio.compilador.base import js_str, reducer_tabla_js  # noqa: E402
 
 
@@ -259,7 +259,7 @@ def _params_banda_js(coleccion: str, indices: tuple[str, ...],
 _RENDERIZA = frozenset({
     TipoPaso.FUENTE, TipoPaso.FILTRO_FECHAS, TipoPaso.FILTRO_NUBES, TipoPaso.MASCARA,
     TipoPaso.ESCALA, TipoPaso.INDICES, TipoPaso.REDUCTOR, TipoPaso.SALIDA, TipoPaso.SERIE,
-    TipoPaso.TABLA, TipoPaso.TERRENO})
+    TipoPaso.TABLA, TipoPaso.TERRENO, TipoPaso.DIFERENCIA})
 
 
 def _banda(bandas: tuple[str, ...]) -> str:
@@ -279,10 +279,29 @@ def _mapa(plan: PlanCompilacion, imagen: str, banda: str) -> list[str]:
             f"Map.addLayer({imagen}, {{min: {mn}, max: {mx}, palette: {pal}}}, '{banda}');"]
 
 
+def _mapa_comparacion(plan: PlanCompilacion, dif: Diferencia) -> list[str]:
+    """Mapa de la comparación: diferencia del primer índice con paleta divergente centrada en 0
+    (rango simétrico) y las capas antes/después apagadas (casilla de Layers) para comparar."""
+    i = dif.indices[0]
+    mn, mx, paleta = _c.vis_params(plan, i)
+    pal = "[" + ", ".join(f"'{h}'" for h in paleta) + "]"
+    dmn, dmx, dpal = _c.vis_diferencia(i)
+    dpal = "[" + ", ".join(f"'{h}'" for h in dpal) + "]"
+    vis = f"{{min: {mn}, max: {mx}, palette: {pal}}}"
+    return ["// Muestra la diferencia del primer índice: blanco = sin cambio. Las capas de antes y después",
+            "// quedan apagadas; encendelas desde Layers para compararlas. Para ver otro índice, cambiá el nombre de la banda.",
+            "Map.centerObject(aoi);",
+            f"Map.addLayer(antes.select('{i}'), {vis}, '{i} antes', false);",
+            f"Map.addLayer(despues.select('{i}'), {vis}, '{i} después', false);",
+            f"Map.addLayer(img.select('d{i}'), {{min: {dmn:g}, max: {dmx:g}, palette: {dpal}}}, 'd{i}');"]
+
+
 def _cola_salida(plan: PlanCompilacion) -> list[str]:
     s = plan.paso(TipoPaso.SALIDA)
     banda = _banda(s.bandas)
-    mapa = _mapa(plan, _banda(s.bandas[:1]), s.bandas[0])   # solo el primer índice
+    dif = plan.paso(TipoPaso.DIFERENCIA)
+    mapa = (_mapa_comparacion(plan, dif) if dif
+            else _mapa(plan, _banda(s.bandas[:1]), s.bandas[0]))   # solo el primer índice
     if s.tipo is Salida.DESCARGA:
         return mapa + ["// Salida: link de descarga directa (GeoTIFF, hasta ~32 MB). Aparece en la consola; para",
                        "// una zona más grande usá la salida a Drive o subí la escala (más metros por píxel).",
@@ -385,6 +404,68 @@ def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
     return segs
 
 
+def _segmentos_comparacion(plan: PlanCompilacion, preambulo: list[str], fn_mascara, fn_escala) -> list[Segmento]:
+    """Comparación antes/después: una función `armarPeriodo(inicio, fin)` arma la imagen de un
+    período (fechas → nubes → máscara → escala → índices → composición) y se llama dos veces;
+    después se concatenan X_antes, X_despues y dX por índice."""
+    fuente = plan.paso(TipoPaso.FUENTE)
+    fechas = plan.paso(TipoPaso.FILTRO_FECHAS)
+    nubes = plan.paso(TipoPaso.FILTRO_NUBES)
+    mascara = plan.paso(TipoPaso.MASCARA)
+    indices = plan.paso(TipoPaso.INDICES)
+    dif = plan.paso(TipoPaso.DIFERENCIA)
+    segs: list[Segmento] = [((), preambulo)]
+    segs.append(((TipoPaso.FUENTE,),
+                 [f"// {_c.comentario_aoi(fuente.geometria)}",
+                  f"var aoi = ee.Geometry({geojson_js(fuente.geometria)});",
+                  "// Colección de imágenes de la zona. Las fechas se filtran dentro de armarPeriodo, una vez por período.",
+                  f"var base = ee.ImageCollection('{fuente.coleccion}')",
+                  "  .filterBounds(aoi);",
+                  f"// {_c.BLOQUES['periodo']}"]))
+    filtro = ["function armarPeriodo(inicio, fin) {",
+              "  var col = base.filterDate(inicio, fin);"
+              "  // Para otro período, cambiá las fechas de las dos llamadas de más abajo."]
+    if nubes:
+        filtro.append(f"  col = col.filter(ee.Filter.lt('{nubes.propiedad}', {nubes.umbral}));  "
+                      f"// {_c.BLOQUES['nubes']}")
+    segs.append(((TipoPaso.FILTRO_FECHAS,) + ((TipoPaso.FILTRO_NUBES,) if nubes else ()), filtro))
+    if mascara:
+        llamada = (f"col = {fn_mascara}(col);" if fn_mascara in _MASCARAS_NIVEL_COLECCION
+                   else f"col = col.map({fn_mascara});")
+        segs.append(((TipoPaso.MASCARA,), [f"  // {_c.BLOQUES['mascara']}", f"  {llamada}"]))
+    segs.append(((TipoPaso.ESCALA,),
+                 [f"  // {_c.BLOQUES['escala']}", f"  col = col.map({fn_escala});"] if fn_escala else []))
+    nombres = ", ".join(f"'{n}'" for n in indices.nombres)
+    params = _params_banda_js(fuente.coleccion, indices.nombres, indices.parametros)
+    segs.append(((TipoPaso.INDICES,),
+                 [f"  // {_c.BLOQUES['indices']}", "  col = col.map(function(img){",
+                  f"    return spectral.computeIndex(img, [{nombres}], {params});",
+                  "  });"]))
+    red = plan.paso(TipoPaso.REDUCTOR)
+    segs.append(((TipoPaso.REDUCTOR,),
+                 [f"  // {_c.BLOQUES['composicion']}",
+                  f"  return col.{reductor(red.composicion)}.clip(aoi);", "}",
+                  f"// Período antes: {fechas.inicio} al {fechas.fin} (la fecha final no se incluye).",
+                  f"var antes = armarPeriodo('{fechas.inicio}', '{fechas.fin}');",
+                  f"// Período después: {fechas.inicio_2} al {fechas.fin_2}.",
+                  f"var despues = armarPeriodo('{fechas.inicio_2}', '{fechas.fin_2}');"]))
+    lineas = [f"// {_c.BLOQUES['diferencia']}"]
+    lineas += [f"// {_c.texto_diferencia(i, a)}" for i, a in zip(dif.indices, dif.antes_menos_despues)]
+    lineas.append("var img = ee.Image.cat([")
+    partes = []
+    for i, a in zip(dif.indices, dif.antes_menos_despues):
+        resta = (f"antes.select('{i}').subtract(despues.select('{i}'))" if a
+                 else f"despues.select('{i}').subtract(antes.select('{i}'))")
+        partes += [f"  antes.select('{i}').rename('{i}_antes')",
+                   f"  despues.select('{i}').rename('{i}_despues')",
+                   f"  {resta}.rename('d{i}')"]
+    lineas += [p + ("," if k < len(partes) - 1 else "") for k, p in enumerate(partes)]
+    lineas.append("]);")
+    segs.append(((TipoPaso.DIFERENCIA,), lineas))
+    segs.append(((TipoPaso.SALIDA,), _cola_salida(plan)))
+    return segs
+
+
 def _encabezado(plan: PlanCompilacion) -> list[str]:
     return (["// Generado con GEE Recipe Builder. Pegalo en https://code.earthengine.google.com y apretá Run."]
             + [f"// {l}" for l in _c.resumen(plan)] + [""])
@@ -416,6 +497,8 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
     fn_escala = ESCALA_JS.get(escala.coleccion)
     if fn_escala:
         preambulo += ["// Función que pasa los valores crudos a reflectancia/temperatura real.", _DEFS_ESCALA[fn_escala]]
+    if plan.paso(TipoPaso.DIFERENCIA):
+        return _segmentos_comparacion(plan, preambulo, fn_mascara, fn_escala)
     segs: list[Segmento] = [((), preambulo)]
 
     # Fuente + fechas + nubes son una sola cadena: el `;` va en el último filtro.

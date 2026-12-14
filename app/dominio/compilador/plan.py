@@ -18,11 +18,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import ClassVar, Iterable, Union
 
-from app.dominio.receta import Composicion, Producto, Receta, nombre_bandas
+from app.dominio.receta import Composicion, Producto, Receta, bandas_comparacion, nombre_bandas
 from app.dominio.receta import Salida as DestinoSalida
 from app.dominio.compilador.base import prop_nubes_filtro
 from app.dominio import tabla_poligonos
 from app.dominio.catalogo import elevacion as _elev
+from app.dominio.catalogo.indices import resta_antes_menos_despues
 from app.dominio.periodos import periodos
 
 
@@ -37,6 +38,7 @@ class TipoPaso(str, Enum):
     SALIDA = "salida"
     SERIE = "serie"                 # F8: reemplaza REDUCTOR + SALIDA con producto serie
     TABLA = "tabla"                 # F9: reemplaza SALIDA con producto tabla_poligonos
+    DIFERENCIA = "diferencia"       # comparación: X_antes, X_despues, dX (antes de SALIDA)
     TERRENO = "terreno"             # elevación: derivados de ee.Terrain + clip (reemplaza fechas..reductor)
 
 
@@ -53,6 +55,9 @@ class FiltroFechas:
     tipo_paso: ClassVar[TipoPaso] = TipoPaso.FILTRO_FECHAS
     inicio: str                     # 'YYYY-MM-DD'
     fin: str
+    # Comparación: período "después" (inicio/fin son el período "antes"); None en el resto.
+    inicio_2: str | None = None
+    fin_2: str | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +91,19 @@ class Indices:
 class Reductor:
     tipo_paso: ClassVar[TipoPaso] = TipoPaso.REDUCTOR
     composicion: Composicion
+
+
+@dataclass(frozen=True)
+class Diferencia:
+    """Comparación antes/después: por índice X las bandas `X_antes`, `X_despues` y `dX`.
+    `antes_menos_despues[i]` fija la resta de `dX` (regla en `resta_antes_menos_despues`)."""
+    tipo_paso: ClassVar[TipoPaso] = TipoPaso.DIFERENCIA
+    indices: tuple[str, ...]                    # == Indices.nombres
+    antes_menos_despues: tuple[bool, ...]       # True: dX = X_antes - X_despues (dNBR); False: despues - antes
+
+    @property
+    def bandas(self) -> tuple[str, ...]:
+        return tuple(bandas_comparacion(self.indices))
 
 
 @dataclass(frozen=True)
@@ -130,8 +148,8 @@ class Terreno:
     derivados: tuple[str, ...]      # == Receta.indices, en orden de bandas de salida
 
 
-Paso = Union[Fuente, FiltroFechas, FiltroNubes, Mascara, Escala, Indices, Reductor, Salida, Serie,
-             Tabla, Terreno]
+Paso = Union[Fuente, FiltroFechas, FiltroNubes, Mascara, Escala, Indices, Reductor, Diferencia, Salida,
+             Serie, Tabla, Terreno]
 # Segmento renderizado: tipos de paso que cubre (vacío = preámbulo) + sus líneas.
 Segmento = tuple[tuple[TipoPaso, ...], list[str]]
 
@@ -151,14 +169,19 @@ class PlanCompilacion:
 
 def construir_plan(r: Receta) -> PlanCompilacion:
     """Orden fijo: Fuente → FiltroFechas → FiltroNubes? → Mascara? → Escala →
-    Indices → (Reductor → Salida | Reductor → Tabla | Serie). Levanta FiltroNubesNoDisponible
+    Indices → (Reductor → Salida | Reductor → Tabla | Serie | Reductor → Diferencia → Salida,
+    con FiltroFechas llevando los dos períodos). Levanta FiltroNubesNoDisponible
     (ver docstring del módulo), con serie DemasiadosPeriodos (> 60 períodos) y con tabla
     TablaSinPoligonos / ColumnaTablaEnConflicto."""
     nombres = tuple(r.indices)
     if _elev.es_elevacion(r.fuente):
         return _plan_elevacion(r, nombres)
     prop_nubes = prop_nubes_filtro(r)
-    pasos: list[Paso] = [Fuente(r.sensor, copy.deepcopy(r.geometria)), FiltroFechas(r.fecha_inicio, r.fecha_fin)]
+    comparar = r.producto is Producto.COMPARACION
+    pasos: list[Paso] = [Fuente(r.sensor, copy.deepcopy(r.geometria)),
+                         FiltroFechas(r.fecha_inicio, r.fecha_fin,
+                                      r.fecha_inicio_2 if comparar else None,
+                                      r.fecha_fin_2 if comparar else None)]
     if prop_nubes:
         pasos.append(FiltroNubes(prop_nubes, r.max_nubes_pct))
     if r.mascara_nubes:
@@ -174,6 +197,10 @@ def construir_plan(r: Receta) -> PlanCompilacion:
         pasos += [Reductor(r.composicion),
                   Tabla(copy.deepcopy(fc), nombres, r.escala, rama, tuple(columnas),
                         f"tabla_{nombre_bandas(nombres)}")]
+    elif comparar:
+        dif = Diferencia(nombres, tuple(resta_antes_menos_despues(i) for i in nombres))
+        pasos += [Reductor(r.composicion), dif,
+                  Salida(r.salida, r.escala, dif.bandas, f"comparacion_{nombre_bandas(nombres)}")]
     else:
         pasos += [Reductor(r.composicion),
                   Salida(r.salida, r.escala, nombres, nombre_bandas(nombres))]
