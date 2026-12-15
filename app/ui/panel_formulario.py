@@ -13,7 +13,8 @@ from app.dominio import catalogo
 from app.dominio.catalogo import elevacion as elev
 from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
 from app.dominio.estimador import aviso_de_tamano
-from app.dominio.errores import FuenteAOIError
+from app.dominio.errores import DemasiadosPeriodos, FuenteAOIError
+from app.dominio.periodos import TOPE_PERIODOS, periodos
 from app.dominio.receta import PERIODOS, Composicion, Producto, Receta, Salida, bandas_comparacion
 from app.ui import tema
 from app.ui.chips_indices import ChipsIndices
@@ -339,6 +340,7 @@ class PanelFormulario(QWidget):
         self.fecha_fin.dateChanged.connect(self._aplicar_limites_fechas)
         self.fecha_inicio_2.dateChanged.connect(self._aplicar_limites_fechas)
         self.fecha_fin_2.dateChanged.connect(self._aplicar_limites_fechas)
+        self.combo_periodo.currentIndexChanged.connect(self._aplicar_limites_fechas)
         self.combo_producto.currentIndexChanged.connect(self._on_producto)
         self.btn_fuente_elev.toggled.connect(self._on_boton_fuente)
         # Antes del bucle de abajo: la FC cacheada debe estar al día cuando `cambiado` llega a receta_actual.
@@ -860,7 +862,29 @@ class PanelFormulario(QWidget):
         self._escala_manual = True
 
     def _mensaje_fechas(self) -> str | None:
-        return self._diagnostico_fechas()[0]
+        return self._diagnostico_fechas()[0] or self._mensaje_periodos()
+
+    def _mensaje_periodos(self) -> str | None:
+        """Serie temporal: si el rango da más períodos que el tope, dice cuántos y qué período sí entra."""
+        if self._es_elev() or self.producto_actual() is not Producto.SERIE_TEMPORAL:
+            return None
+        ini = self.fecha_inicio.date().toString("yyyy-MM-dd")
+        fin = self.fecha_fin.date().toString("yyyy-MM-dd")
+        try:
+            periodos(ini, fin, self.combo_periodo.currentData())
+            return None
+        except DemasiadosPeriodos as e:
+            entran = []
+            for p in PERIODOS:
+                try:
+                    entran.append(f"{_ETIQUETAS_PERIODO.get(p, p)} ({len(periodos(ini, fin, p))})")
+                except (DemasiadosPeriodos, ValueError):
+                    pass
+            sug = (f" Con estas fechas entra: {', '.join(entran)}." if entran else "")
+            return (f"La serie daría {e.n} períodos y el máximo es "
+                    f"{TOPE_PERIODOS}.{sug} O acortá las fechas.")
+        except ValueError:
+            return None
 
     def _diagnostico_fechas(self) -> tuple[str | None, list]:
         """(motivo, sensores sugeridos). Motivo por el que las fechas no sirven (Desde ≥ Hasta, o fuera de lo que tiene el
@@ -929,6 +953,7 @@ class PanelFormulario(QWidget):
         """Muestra junto a las fechas el motivo de invalidez (ver `_mensaje_fechas`); no corrige
         ni recorta nada. No emite `cambiado`."""
         msg, self._sugeridos = self._diagnostico_fechas()
+        msg = msg or self._mensaje_periodos()
         self.lbl_fechas.setText(msg or "")
         self._form_resto.setRowVisible(self.lbl_fechas, bool(msg))
         if self._sugeridos:
