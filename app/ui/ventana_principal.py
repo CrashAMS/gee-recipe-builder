@@ -870,8 +870,11 @@ class VentanaPrincipal(QMainWindow):
         if self._preview_pendiente:
             return
         self._ultimo_resultado = resultado
-        if resultado.estirado:
-            nota, aviso = "colores ajustados a los percentiles 2–98 de la zona", False
+        if getattr(resultado, "nota", ""):
+            nota, aviso = resultado.nota, False       # dX: rango fijo del dominio (sin percentiles)
+        elif resultado.estirado:
+            nota, aviso = ("colores ajustados a los percentiles 2–98 de la zona; "
+                           + avisos.NOTA_COLORES_RELATIVOS), False
         elif self._override_vis:
             nota, aviso = "rango manual", False
         else:

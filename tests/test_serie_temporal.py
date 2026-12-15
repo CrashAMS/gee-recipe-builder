@@ -52,9 +52,12 @@ class _Img:
         self.log.append(("select", b))
         return self
 
+    def clip(self, g):
+        return self
+
     def reduceRegion(self, **k):
         self.log.append(("reduceRegion", k))
-        return ("medias", k)
+        return ("reduce", k)
 
 
 class _Sub:
@@ -81,7 +84,7 @@ class _Col:
 class _EESerie:
     """Fake de ee para serie_periodo: resuelve If (lazy) y cuenta getInfo."""
 
-    def __init__(self, medias):
+    def __init__(self, medias, validos=50, total=100):
         self.getinfo = 0
         outer = self
 
@@ -89,6 +92,15 @@ class _EESerie:
             @staticmethod
             def mean():
                 return "mean"
+
+            @staticmethod
+            def count():
+                return "count"
+
+        class Image:
+            @staticmethod
+            def constant(v):
+                return _Img([])
 
         class Algorithms:
             @staticmethod
@@ -101,30 +113,41 @@ class _EESerie:
 
             def getInfo(s):
                 outer.getinfo += 1
-                m = s.d["medias"]
-                return {"n": s.d["n"].v, "medias": medias if isinstance(m, tuple) else {}}
+                datos = s.d["datos"]
+                if not isinstance(datos, Dictionary):
+                    return {"n": s.d["n"].v, "datos": {}}
+                return {"n": s.d["n"].v, "datos": {
+                    "medias": medias, "validos": {"NDVI": validos}, "total": {"constant": total}}}
 
-        self.Reducer, self.Algorithms, self.Dictionary = Reducer, Algorithms, Dictionary
+        self.Reducer, self.Image, self.Algorithms, self.Dictionary = Reducer, Image, Algorithms, Dictionary
 
 
 def test_serie_periodo_un_solo_getinfo_y_medias(monkeypatch):
-    fake = _EESerie({"NDVI": 0.6})
+    fake = _EESerie({"NDVI": 0.6}, validos=20, total=100)
     monkeypatch.setattr(ejecutor, "ee", fake)
     log = []
-    n, medias = ejecutor.serie_periodo(_Col(log, 3), _sol(indices=["NDVI", "EVI"]),
-                                       "2024-01-01", "2024-02-01")
+    n, medias, pct = ejecutor.serie_periodo(_Col(log, 3), _sol(indices=["NDVI", "EVI"]),
+                                            "2024-01-01", "2024-02-01")
     assert fake.getinfo == 1
     assert n == 3 and medias == {"NDVI": 0.6, "EVI": None}   # clave ausente -> None
+    assert pct == 20.0                                       # 20 de 100 píxeles de la zona con dato
     assert ("filterDate", ("2024-01-01", "2024-02-01")) in log
-    red = dict(log)["reduceRegion"]
-    assert red["scale"] == 20 and red["maxPixels"] == 1e9 and red["geometry"] == "AOI"
+    reducciones = [k for nombre, k in log if nombre == "reduceRegion"]
+    assert [k["reducer"] for k in reducciones] == ["mean", "count"]   # medias y conteo de válidos
+    assert all(k["scale"] == 20 and k["maxPixels"] == 1e9 and k["geometry"] == "AOI" for k in reducciones)
 
 
 def test_serie_periodo_sin_imagenes_devuelve_none(monkeypatch):
     fake = _EESerie({"NDVI": 0.6})
     monkeypatch.setattr(ejecutor, "ee", fake)
-    n, medias = ejecutor.serie_periodo(_Col([], 0), _sol(), "2024-01-01", "2024-02-01")
-    assert fake.getinfo == 1 and n == 0 and medias == {"NDVI": None}
+    n, medias, pct = ejecutor.serie_periodo(_Col([], 0), _sol(), "2024-01-01", "2024-02-01")
+    assert fake.getinfo == 1 and n == 0 and medias == {"NDVI": None} and pct is None
+
+
+def test_pct_zona_con_dato_acotado():
+    assert ejecutor._pct_zona_con_dato(2, 0, 100) == 0.0
+    assert ejecutor._pct_zona_con_dato(2, 150, 100) == 100.0
+    assert ejecutor._pct_zona_con_dato(2, 5, 0) is None and ejecutor._pct_zona_con_dato(0, 5, 10) is None
 
 
 # ---------- worker ----------
@@ -140,7 +163,7 @@ def gee_fake(monkeypatch):
         estado["llamadas"].append((ini, fin))
         if estado["cancelar_en"] == len(estado["llamadas"]):
             estado["worker"].solicitar_cancelacion()
-        return 2, {"NDVI": 0.5, "EVI": None}
+        return 2, {"NDVI": 0.5, "EVI": None}, 80.0
 
     monkeypatch.setattr(workers.auth, "asegurar_sesion", sesion)
     monkeypatch.setattr(workers, "solicitud_desde_receta", lambda r: "SOL")
@@ -166,7 +189,7 @@ def test_worker_emite_n_progresos_y_terminado(gee_fake):
     ev = _correr(w)
     assert [(i, t) for i, t, _ in ev["progreso"]] == [(1, 3), (2, 3), (3, 3)]
     assert ev["terminado"] == [f for _, _, f in ev["progreso"]]
-    assert ev["terminado"][0] == FilaSerie("2023-01-01", "2023-02-01", 2, {"NDVI": 0.5, "EVI": None})
+    assert ev["terminado"][0] == FilaSerie("2023-01-01", "2023-02-01", 2, {"NDVI": 0.5, "EVI": None}, 80.0)
     assert ev["cancelado"] is None and ev["error"] is None and ev["fin"] == 1
     assert gee_fake["sesion"] == 1 and w.ha_terminado() and not w.autoDelete()
 
@@ -214,8 +237,11 @@ def test_dialogo_grafico_una_serie_por_indice_y_omite_none(qtbot):
     qtbot.addWidget(dlg)
     _alimentar(dlg, _FILAS)
     assert dlg.usa_grafico and set(dlg.series) == {"NDVI", "EVI"}
-    assert [(p.x(), round(p.y(), 3)) for p in dlg.series["NDVI"].points()] == [(0.0, 0.4), (2.0, 0.6)]
+    # el período sin dato corta la línea: dos tramos, no una recta de 0 a 2
+    assert [[(p.x(), round(p.y(), 3)) for p in t.points()] for t in dlg.tramos["NDVI"]] == [
+        [(0.0, 0.4)], [(2.0, 0.6)]]
     assert [p.x() for p in dlg.series["EVI"].points()] == [0.0]
+    assert dlg.eje_y.titleText() == "Media de NDVI, EVI"
     assert dlg.eje_x.categories() == ["2023-01-01", "2023-02-01", "2023-03-01"]
     assert dlg.barra.value() == 3 and not dlg.btn_exportar.isEnabled()
     dlg.on_terminado(_FILAS)
@@ -249,8 +275,8 @@ def test_dialogo_exportar_csv_tras_cancelar(qtbot, tmp_path):
     ruta = dlg.exportar_csv(str(tmp_path / "s.csv"))
     texto = (tmp_path / "s.csv").read_text(encoding="utf-8-sig")
     assert ruta and texto.splitlines() == [
-        "periodo_inicio,periodo_fin,NDVI_mean,EVI_mean,n_imagenes",
-        "2023-01-01,2023-02-01,0.4,0.2,3", "2023-02-01,2023-03-01,,,0"]
+        "periodo_inicio;periodo_fin;NDVI_mean;EVI_mean;n_escenas;pct_zona_con_dato",
+        "2023-01-01;2023-02-01;0,4;0,2;3;", "2023-02-01;2023-03-01;;;0;"]
 
 
 def test_cerrar_dialogo_en_curso_pide_cancelar(qtbot):

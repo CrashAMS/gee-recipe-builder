@@ -140,7 +140,8 @@ def test_on_preview_ok_pasa_vis_al_stub(ventana):
     url, vis = ventana._mapa.previews_cargados[-1]
     assert url == "https://t/{z}"
     assert vis["palette"] == ["#FFFFFF", "green"] and (vis["min"], vis["max"]) == (0.1, 0.9)
-    assert vis["nota"] == "colores ajustados a los percentiles 2–98 de la zona"
+    assert vis["nota"].startswith("colores ajustados a los percentiles 2–98 de la zona")
+    assert "no indican severidad" in vis["nota"]
     assert vis["nota_aviso"] is False and vis["titulo"] == "NDVI"
     assert (ventana.spin_min.value(), ventana.spin_max.value()) == (0.1, 0.9)
     ventana._on_preview_ok(PreviewResultado("u", {"min": 0, "max": 1, "palette": ["white"]}, False))

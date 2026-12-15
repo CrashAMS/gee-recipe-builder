@@ -1,6 +1,6 @@
 """Textos en castellano que hacen que el script se explique solo (encabezado, comentarios por
 bloque, paleta del mapa). Sin sintaxis de dialecto: cada dialecto antepone su prefijo de comentario."""
-from app.dominio.avisos import NOTA_SUPERFICIE
+from app.dominio.avisos import NOTA_DNBR_CLASES, NOTA_DNBR_ESCALA, NOTA_SUPERFICIE
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.catalogo.sensores import descripcion_mascara
 from app.dominio.catalogo.indices import POLARIDAD_INVERTIDA, cargar_catalogo
@@ -25,6 +25,11 @@ _PALETAS = {
 }
 _PALETA_GENERICA = ["440154", "3B528B", "21908C", "5DC863", "FDE725"]
 _RANGO = {"vegetation": (0, 1), "water": (-0.5, 1), "burn": (-0.5, 1), "soil": (-0.5, 0.5)}  # resto: (-1, 1)
+# ASIGNACIÓN DEL PROYECTO: rango de visualización de los índices que NO son normalizados (el dominio
+# les daría [-1, 1] o [-0,5, 1] y toda la zona se vería de un solo color). Sale de la fórmula del
+# catálogo (BAI = 1/((0,1-R)²+(0,06-N)²) vale ~10-20 en vegetación y cientos quemado; MIRBI = 10·S2 -
+# 9,8·S1 + 2; S2REP = 705 + 35·(...) en nm). El dominio queda como respaldo.
+_RANGO_INDICE = {"BAI": (0, 300), "MIRBI": (1, 4), "S2REP": (690, 740)}
 _VIS_TERRENO = {
     "elevacion": (0, 3000, ["2E7D32", "8BC34A", "F2E08A", "C8A15A", "8D6E4B", "6D4C41", "FFFFFF"]),
     "pendiente": (0, 45, ["FFF7EC", "FDD49E", "FC8D59", "B30000", "7F2704"]),   # secuencial
@@ -39,27 +44,60 @@ def vis_params(plan: PlanCompilacion, banda: str) -> tuple[float, float, list[st
         return _VIS_TERRENO.get(banda, (0, 1, _PALETA_GENERICA))
     ind = cargar_catalogo().get(banda)
     dom = ind.application_domain if ind else ""
-    mn, mx = _RANGO.get(dom, (-1, 1))
+    mn, mx = _RANGO_INDICE.get(banda) or _RANGO.get(dom, (-1, 1))
     paleta = _PALETAS.get(dom, _PALETA_GENERICA)
     if dom == "burn" and banda in POLARIDAD_INVERTIDA:
         paleta = paleta[::-1]            # alto = quemado: marrón/negro-rojizo arriba
     return mn, mx, paleta
 
 
-# Diferencia (comparación antes/después): rango simétrico alrededor de 0 por dominio (asignación del
-# proyecto: las diferencias de índices rara vez pasan de ±0,5; el quemado llega a ±1) y paletas
+# Diferencia (comparación antes/después): rango fijo y simétrico alrededor de 0 por dominio (asignación
+# del proyecto: las diferencias de índices rara vez pasan de ±0,5; el quemado llega a ±1) y paletas
 # divergentes con el blanco en 0. Burn: positivo = quemado -> verde / blanco / marrón rojizo.
 _RANGO_DIF = {"burn": 1.0}                      # resto: 0.5
 _PALETA_DIF = ["B2182B", "F7F7F7", "1A9850"]    # baja (rojo) / sin cambio / sube (verde)
 _PALETA_DIF_QUEMADO = ["1A9850", "F7F7F7", "8C2D04"]
+# dNBR: rango asimétrico -0,5..0,9 (el rebrote llega a ~-0,5; la severidad alta pasa de 0,66). La paleta
+# se arma con un color cada 0,1 para que el blanco caiga en 0 y no en el centro del rango.
+RANGO_DNBR = (-0.5, 0.9)
+
+
+def _mezcla(c1: str, c2: str, t: float) -> str:
+    a = [int(c1[k:k + 2], 16) for k in (0, 2, 4)]
+    b = [int(c2[k:k + 2], 16) for k in (0, 2, 4)]
+    return "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(a, b))
+
+
+def paleta_dnbr() -> list[str]:
+    """Paleta del dNBR con el blanco en 0: 15 colores, uno cada 0,1 entre -0,5 y 0,9."""
+    verde, blanco, marron = _PALETA_DIF_QUEMADO
+    mn, mx = RANGO_DNBR
+    pasos = round((mx - mn) / 0.1)
+    salida = []
+    for k in range(pasos + 1):
+        v = mn + k * 0.1
+        salida.append(_mezcla(verde, blanco, (v - mn) / -mn) if v < 0 else _mezcla(blanco, marron, v / mx))
+    return salida
 
 
 def vis_diferencia(banda: str) -> tuple[float, float, list[str]]:
-    """(min, max, paleta) del mapa de `dX` para el índice `banda` (sin la 'd')."""
+    """(min, max, paleta) del mapa de `dX` para el índice `banda` (sin la 'd'): rango fijo del dominio,
+    nunca percentiles de la zona (el ruido sin cambio no debe verse como cambio fuerte)."""
+    if banda == "NBR":
+        return RANGO_DNBR[0], RANGO_DNBR[1], paleta_dnbr()
     ind = cargar_catalogo().get(banda)
     dom = ind.application_domain if ind else ""
-    r = _RANGO_DIF.get(dom, 0.5)
+    if banda in _RANGO_INDICE:        # no normalizados (dBAI, dMIRBI, dS2REP): ±mitad del rango del índice
+        mn, mx = _RANGO_INDICE[banda]
+        r = (mx - mn) / 2
+    else:
+        r = _RANGO_DIF.get(dom, 0.5)
     return -r, r, (_PALETA_DIF_QUEMADO if dom == "burn" else _PALETA_DIF)
+
+
+def comentario_dnbr() -> list[str]:
+    """Líneas de comentario (sin prefijo) con las clases del dNBR para el script."""
+    return [NOTA_DNBR_CLASES, NOTA_DNBR_ESCALA]
 
 
 def texto_diferencia(indice: str, antes_menos_despues: bool) -> str:
@@ -118,6 +156,10 @@ def usa_eemont(plan: PlanCompilacion) -> bool:
     return plan.paso(TipoPaso.TERRENO) is None
 
 
+COMENTARIO_COBERTURA = (
+    "pct_zona_con_dato = píxeles con dato tras la máscara / píxeles de la zona. Con poco porcentaje la media "
+    "sale de una parte chica de la zona: no la compares con los períodos despejados.")
+
 # Comentarios por bloque (sin prefijo). Clave = bloque.
 BLOQUES = {
     "aoi": "Zona de estudio: el polígono que dibujaste o cargaste (GeoJSON, lon/lat). Para otra zona, reemplazá las coordenadas.",
@@ -130,7 +172,7 @@ BLOQUES = {
     "composicion": "Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().",
     "periodo": "Arma la imagen de un período (fechas, nubes, máscara, escala, índices y composición). Se usa dos veces: antes y después.",
     "diferencia": "Compara los dos períodos: por cada índice, la imagen de antes, la de después y su diferencia.",
-    "serie": "Serie temporal: un valor medio por período dentro de la zona. Para otros períodos, editá la lista.",
+    "serie": "Serie temporal: un valor medio por período dentro de la zona, las escenas que la tocan (n_escenas, antes de la máscara de nubes) y el % de la zona con dato (pct_zona_con_dato). Para otros períodos, editá la lista.",
     "tabla": "Estadísticas (media, mínimo, máximo, desvío y cantidad de píxeles) por cada polígono.",
     "terreno": "Pendiente, orientación y sombreado se derivan de la elevación.",
 }

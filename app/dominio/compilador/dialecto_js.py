@@ -288,7 +288,7 @@ def _mapa(plan: PlanCompilacion, imagen: str, banda: str) -> list[str]:
     mn, mx, paleta = _c.vis_params(plan, banda)
     pal = "[" + ", ".join(f"'{h}'" for h in paleta) + "]"
     return [f"// {_c.texto_mapa(plan)}",
-            "// min y max fijan el rango de colores.",
+            "// min y max fijan el rango de colores (son colores, no umbrales de severidad).",
             "Map.centerObject(aoi);",
             f"Map.addLayer({imagen}, {{min: {mn}, max: {mx}, palette: {pal}}}, '{banda}');"]
 
@@ -302,8 +302,11 @@ def _mapa_comparacion(plan: PlanCompilacion, dif: Diferencia) -> list[str]:
     dmn, dmx, dpal = _c.vis_diferencia(i)
     dpal = "[" + ", ".join(f"'{h}'" for h in dpal) + "]"
     vis = f"{{min: {mn}, max: {mx}, palette: {pal}}}"
+    nota_dnbr = (["// dNBR = NBR antes - NBR después, con rango fijo -0,5 a 0,9 (no se ajusta a tu zona)."]
+                 + [f"// {c}" for c in _c.comentario_dnbr()] if i == "NBR" else [])
     return ["// Muestra la diferencia del primer índice: blanco = sin cambio. Las capas de antes y después",
             "// quedan apagadas; encendelas desde Layers para compararlas. Para ver otro índice, cambiá el nombre de la banda.",
+            *nota_dnbr,
             "Map.centerObject(aoi);",
             f"Map.addLayer(antes.select('{i}'), {vis}, '{i} antes', false);",
             f"Map.addLayer(despues.select('{i}'), {vis}, '{i} después', false);",
@@ -341,9 +344,18 @@ def _serie(s: Serie, plan: PlanCompilacion) -> list[str]:
         "var serie = ee.FeatureCollection(periodos.map(function(p){",
         "  var sub = col.filterDate(p[0], p[1]);",
         "  var n = sub.size();",
-        f"  var medias = ee.Dictionary(ee.Algorithms.If(n.gt(0), sub.{reductor(s.reductor)}"
-        f".select({bandas}).reduceRegion({{",
-        f"    reducer: ee.Reducer.mean(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9}}), {{}}));",
+        f"  var comp = sub.{reductor(s.reductor)}.select({bandas});",
+        f"  // {_c.COMENTARIO_COBERTURA}",
+        "  var datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({",
+        f"    medias: comp.reduceRegion({{reducer: ee.Reducer.mean(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9}}),",
+        f"    validos: comp.select({js_str(s.indices[0])}).reduceRegion("
+        f"{{reducer: ee.Reducer.count(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9}}),",
+        f"    total: ee.Image.constant(1).clip(aoi).reduceRegion("
+        f"{{reducer: ee.Reducer.count(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9}})",
+        "  }), {}));",
+        "  var medias = ee.Dictionary(datos.get('medias', {}));",
+        f"  var validos = ee.Number(ee.Dictionary(datos.get('validos', {{}})).get({js_str(s.indices[0])}, 0));",
+        "  var total = ee.Number(ee.Dictionary(datos.get('total', {})).get('constant', 0));",
         "  var props = {periodo_inicio: p[0], periodo_fin: p[1]};",
     ]
     for i in s.indices:
@@ -351,7 +363,9 @@ def _serie(s: Serie, plan: PlanCompilacion) -> list[str]:
                       f"medias.contains({js_str(i)}), medias.get({js_str(i)}), null);")
     columnas = "[" + ", ".join(js_str(i + "_mean") for i in s.indices) + "]"
     lineas += [
-        "  props.n_imagenes = n;",
+        "  props.n_escenas = n;   // escenas que tocan la zona, antes de la máscara de nubes",
+        "  props.pct_zona_con_dato = ee.Algorithms.If(total.gt(0), "
+        "validos.divide(total).multiply(1000).round().divide(10), null);",
         "  return ee.Feature(null, props);",
         "}));",
         "print(serie);",
@@ -449,6 +463,10 @@ def _segmentos_comparacion(plan: PlanCompilacion, preambulo: list[str], fn_masca
     if nubes:
         filtro.append(f"  col = col.filter(ee.Filter.lt('{nubes.propiedad}', {nubes.umbral}));  "
                       f"// {_c.BLOQUES['nubes']}")
+    filtro += ["  var n = col.size();",
+              "  print('Imágenes en', inicio, '→', fin, n);",
+              "  n.evaluate(function(v){ if (v === 0) { print('ERROR: no hay imágenes entre ' + inicio + ' y ' + fin "
+              "+ '. Ampliá las fechas, la zona o el umbral de nubes.'); } });"]
     segs.append(((TipoPaso.FILTRO_FECHAS,) + ((TipoPaso.FILTRO_NUBES,) if nubes else ()), filtro))
     if mascara:
         llamada = (f"col = {fn_mascara}(col);" if fn_mascara in _MASCARAS_NIVEL_COLECCION

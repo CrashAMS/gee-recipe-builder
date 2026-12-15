@@ -260,22 +260,41 @@ def tabla_poligonos(sol: SolicitudEjecucion, fc_geojson: dict) -> "ee.FeatureCol
 
 
 def serie_periodo(col: "ee.ImageCollection", sol: SolicitudEjecucion, ini: str,
-                  fin: str) -> tuple[int, dict[str, float | None]]:
+                  fin: str) -> tuple[int, dict[str, float | None], float | None]:
     """Un período de la serie temporal (F8) sobre la colección de `construir_coleccion`:
     filtra `[ini, fin)`, compone con `sol.reduccion` y promedia cada índice sobre el AOI.
-    `size` y medias se resuelven en UN solo `getInfo`. Sin imágenes no reduce
-    (`ee.Algorithms.If` server-side) y las medias son None; una clave ausente en
-    `reduceRegion` (todo enmascarado) también es None."""
+    Devuelve `(n_escenas, medias, pct_zona_con_dato)`. `n_escenas` cuenta las escenas que tocan
+    la zona ANTES de la máscara de nubes; `pct_zona_con_dato` (0-100) = píxeles válidos de la
+    composición (reducer `count` del primer índice) / píxeles de la zona (`count` de una imagen
+    constante recortada al AOI), a la misma escala: con la máscara de nubes la media de un mes
+    nublado puede salir de un 5 % de la zona. `size`, medias y conteos se resuelven en UN solo
+    `getInfo`. Sin imágenes no reduce (`ee.Algorithms.If` server-side): medias y pct son None;
+    una clave ausente en `reduceRegion` (todo enmascarado) también es None."""
     _validar_reduccion(sol)
     sub = col.filterDate(ini, fin)
     n = sub.size()
-    medias = _REDUCTORES[sol.reduccion](sub).select(list(sol.indices)).reduceRegion(
-        reducer=ee.Reducer.mean(), geometry=sol.aoi, scale=sol.scale, maxPixels=1e9)
-    res = ee.Dictionary({"n": n, "medias": ee.Algorithms.If(n.gt(0), medias, ee.Dictionary({}))}
+    comp = _REDUCTORES[sol.reduccion](sub).select(list(sol.indices))
+    kw = dict(geometry=sol.aoi, scale=sol.scale, maxPixels=1e9)
+    medias = comp.reduceRegion(reducer=ee.Reducer.mean(), **kw)
+    validos = comp.select(sol.indices[0]).reduceRegion(reducer=ee.Reducer.count(), **kw)
+    total = ee.Image.constant(1).clip(sol.aoi).reduceRegion(reducer=ee.Reducer.count(), **kw)
+    datos = ee.Dictionary({"medias": medias, "validos": validos, "total": total})
+    res = ee.Dictionary({"n": n, "datos": ee.Algorithms.If(n.gt(0), datos, ee.Dictionary({}))}
                         ).getInfo()
-    n_imagenes = int(res.get("n") or 0)
-    valores = res.get("medias") or {}
-    return n_imagenes, {i: (valores.get(i) if n_imagenes else None) for i in sol.indices}
+    n_escenas = int(res.get("n") or 0)
+    datos = res.get("datos") or {}
+    valores = datos.get("medias") or {}
+    medias_py = {i: (valores.get(i) if n_escenas else None) for i in sol.indices}
+    return n_escenas, medias_py, _pct_zona_con_dato(
+        n_escenas, (datos.get("validos") or {}).get(sol.indices[0]),
+        next(iter((datos.get("total") or {}).values()), None))
+
+
+def _pct_zona_con_dato(n_escenas: int, validos, total) -> float | None:
+    """% de la zona con dato válido, acotado a [0, 100]; None sin escenas o sin píxeles de zona."""
+    if not n_escenas or not total:
+        return None
+    return round(max(0.0, min(100.0, 100.0 * float(validos or 0) / float(total))), 1)
 
 
 def contar_imagenes(sol: SolicitudEjecucion, umbral: int) -> tuple[int, int | None]:

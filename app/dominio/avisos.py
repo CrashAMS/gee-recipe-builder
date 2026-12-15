@@ -24,6 +24,17 @@ AVISO_SLC = ("Landsat 7 después de mayo de 2003 (falla SLC): las imágenes tien
 NOTA_SUPERFICIE = ("Modelo de superficie: incluye árboles y edificios; en zonas con bosque la "
                    "pendiente se exagera en los bordes.")
 
+NOTA_COLORES_RELATIVOS = "colores relativos a tu zona; no indican severidad"
+
+# dNBR (antes − después): clases USGS/FIREMON, Key y Benson (2006), en las unidades de la app.
+NOTA_DNBR_CLASES = (
+    "Clases USGS/FIREMON (Key y Benson, 2006): < −0,25 rebrote alto · −0,25 a −0,10 rebrote bajo · "
+    "−0,10 a 0,10 sin quemar · 0,10 a 0,27 severidad baja · 0,27 a 0,44 moderada-baja · "
+    "0,44 a 0,66 moderada-alta · > 0,66 alta.")
+NOTA_DNBR_ESCALA = (
+    "Las tablas publicadas suelen usar dNBR×1000; calibrado en bosques de EE. UU., validá con campo.")
+NOTA_DNBR = f"Rango fijo −0,5 a 0,9. {NOTA_DNBR_CLASES} {NOTA_DNBR_ESCALA}"
+
 # ASIGNACIÓN DEL PROYECTO (no sale de una fuente): qué es cada NDWI/NDMI, para que quien busca
 # humedad de la vegetación no se quede con el índice de agua abierta. No toca el catálogo externo.
 NOTAS_INDICE: dict[str, str] = {

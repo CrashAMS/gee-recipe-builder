@@ -28,7 +28,7 @@ col = col.map(mascara_calidad)
 col = col.scaleAndOffset()
 # Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.spectralIndices(['NDVI'])
-# Serie temporal: un valor medio por período dentro de la zona. Para otros períodos, editá la lista.
+# Serie temporal: un valor medio por período dentro de la zona, las escenas que la tocan (n_escenas, antes de la máscara de nubes) y el % de la zona con dato (pct_zona_con_dato). Para otros períodos, editá la lista.
 periodos = [
     ('2023-01-01', '2023-02-01'),
     ('2023-02-01', '2023-03-01'),
@@ -39,11 +39,21 @@ periodos = [
 def fila(ini, fin):
     sub = col.filterDate(ini, fin)
     n = sub.size()
-    medias = ee.Dictionary(ee.Algorithms.If(n.gt(0), sub.median().select(['NDVI']).reduceRegion(
-        reducer=ee.Reducer.mean(), geometry=aoi, scale=10, maxPixels=1e9), {}))
+    comp = sub.median().select(['NDVI'])
+    kw = dict(geometry=aoi, scale=10, maxPixels=1e9)
+    # pct_zona_con_dato = píxeles con dato tras la máscara / píxeles de la zona. Con poco porcentaje la media sale de una parte chica de la zona: no la compares con los períodos despejados.
+    datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({
+        'medias': comp.reduceRegion(reducer=ee.Reducer.mean(), **kw),
+        'validos': comp.select('NDVI').reduceRegion(reducer=ee.Reducer.count(), **kw),
+        'total': ee.Image.constant(1).clip(aoi).reduceRegion(reducer=ee.Reducer.count(), **kw),
+    }), {}))
+    medias = ee.Dictionary(datos.get('medias', {}))
+    validos = ee.Number(ee.Dictionary(datos.get('validos', {})).get('NDVI', 0))
+    total = ee.Number(ee.Dictionary(datos.get('total', {})).get('constant', 0))
     props = {'periodo_inicio': ini, 'periodo_fin': fin}
     props['NDVI_mean'] = ee.Algorithms.If(medias.contains('NDVI'), medias.get('NDVI'), None)
-    props['n_imagenes'] = n
+    props['n_escenas'] = n   # escenas que tocan la zona, antes de la máscara de nubes
+    props['pct_zona_con_dato'] = ee.Algorithms.If(total.gt(0), validos.divide(total).multiply(1000).round().divide(10), None)
     return ee.Feature(None, props)
 
 

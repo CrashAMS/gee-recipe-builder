@@ -1,9 +1,12 @@
 """CSV de la serie temporal (F8) y escritor único de CSV del producto (F9 lo reusa).
 
-`filas_a_texto(encabezado, filas)` es el formateador genérico (coma, punto
-decimal, `None` -> celda vacía); `filas_a_csv(filas, indices)` arma el de la
-serie con columnas `periodo_inicio, periodo_fin, <indice>_mean..., n_imagenes`.
-`escribir_csv(ruta, texto)` escribe con BOM (`utf-8-sig`, Excel lo abre bien).
+`filas_a_texto(encabezado, filas)` es el formateador genérico (por defecto coma y punto
+decimal, `None` -> celda vacía); `filas_a_csv(filas, indices)` arma el de la serie para el Excel
+en castellano (separador `;` y coma decimal) con columnas `periodo_inicio, periodo_fin,
+<indice>_mean..., n_escenas, pct_zona_con_dato`: `n_escenas` = escenas que tocan la zona ANTES
+de la máscara de nubes; `pct_zona_con_dato` = % de píxeles de la zona con dato válido tras la
+máscara (un mes con 5 % no representa a toda la zona).
+`escribir_csv(ruta, texto)` escribe con BOM (`utf-8-sig`, Excel lo abre bien con los acentos).
 """
 from __future__ import annotations
 
@@ -19,8 +22,9 @@ class FilaSerie:
     """Un período de la serie: medias por índice (`None` = sin imágenes / sin dato)."""
     periodo_inicio: str
     periodo_fin: str
-    n_imagenes: int
+    n_imagenes: int                       # escenas en la zona, antes de la máscara de nubes
     medias: dict = field(default_factory=dict)   # {indice: float | None}
+    pct_zona_con_dato: float | None = None       # 0-100; None = no calculado / sin escenas
 
 
 def columna_media(indice: str) -> str:
@@ -28,34 +32,37 @@ def columna_media(indice: str) -> str:
 
 
 def encabezado_serie(indices: Sequence[str]) -> list[str]:
-    return ["periodo_inicio", "periodo_fin", *(columna_media(i) for i in indices), "n_imagenes"]
+    return ["periodo_inicio", "periodo_fin", *(columna_media(i) for i in indices), "n_escenas", "pct_zona_con_dato"]
 
 
-def _celda(v) -> str:
+def _celda(v, decimal: str = ".") -> str:
     if v is None:
         return ""
     if isinstance(v, float):
-        return repr(v)              # punto decimal siempre (independiente del locale)
+        return repr(v).replace(".", decimal)   # separador fijo (independiente del locale)
     return str(v)
 
 
-def filas_a_texto(encabezado: Sequence[str], filas: Iterable[Sequence]) -> str:
+def filas_a_texto(encabezado: Sequence[str], filas: Iterable[Sequence],
+                  delimitador: str = ",", decimal: str = ".") -> str:
     buf = io.StringIO()
-    w = csv.writer(buf, delimiter=",", lineterminator="\r\n")
+    w = csv.writer(buf, delimiter=delimitador, lineterminator="\r\n")
     w.writerow(list(encabezado))
     for fila in filas:
-        w.writerow([_celda(v) for v in fila])
+        w.writerow([_celda(v, decimal) for v in fila])
     return buf.getvalue()
 
 
 def filas_a_csv(filas: Iterable[FilaSerie], indices: Sequence[str]) -> str:
+    """CSV para Excel en castellano: `;` como separador y coma decimal."""
     return filas_a_texto(
         encabezado_serie(indices),
-        ([f.periodo_inicio, f.periodo_fin, *(f.medias.get(i) for i in indices), f.n_imagenes]
-         for f in filas))
+        ([f.periodo_inicio, f.periodo_fin, *(f.medias.get(i) for i in indices), f.n_imagenes,
+          f.pct_zona_con_dato] for f in filas),
+        delimitador=";", decimal=",")
 
 
 def escribir_csv(ruta: str | Path, texto: str) -> None:
-    """Único escritor de CSV del producto: utf-8 con BOM, coma, sin traducir saltos."""
+    """Único escritor de CSV del producto: utf-8 con BOM, sin traducir saltos."""
     with open(ruta, "w", encoding="utf-8-sig", newline="") as fh:
         fh.write(texto)

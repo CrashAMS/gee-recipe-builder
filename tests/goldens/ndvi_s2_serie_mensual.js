@@ -44,7 +44,7 @@ col = col.map(escalarS2);
 col = col.map(function(img){
   return spectral.computeIndex(img, ['NDVI'], {'N': img.select('B8'), 'R': img.select('B4')});
 });
-// Serie temporal: un valor medio por período dentro de la zona. Para otros períodos, editá la lista.
+// Serie temporal: un valor medio por período dentro de la zona, las escenas que la tocan (n_escenas, antes de la máscara de nubes) y el % de la zona con dato (pct_zona_con_dato). Para otros períodos, editá la lista.
 var periodos = [
   ['2023-01-01', '2023-02-01'],
   ['2023-02-01', '2023-03-01'],
@@ -53,16 +53,25 @@ var periodos = [
 var serie = ee.FeatureCollection(periodos.map(function(p){
   var sub = col.filterDate(p[0], p[1]);
   var n = sub.size();
-  var medias = ee.Dictionary(ee.Algorithms.If(n.gt(0), sub.median().select(['NDVI']).reduceRegion({
-    reducer: ee.Reducer.mean(), geometry: aoi, scale: 10, maxPixels: 1e9}), {}));
+  var comp = sub.median().select(['NDVI']);
+  // pct_zona_con_dato = píxeles con dato tras la máscara / píxeles de la zona. Con poco porcentaje la media sale de una parte chica de la zona: no la compares con los períodos despejados.
+  var datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({
+    medias: comp.reduceRegion({reducer: ee.Reducer.mean(), geometry: aoi, scale: 10, maxPixels: 1e9}),
+    validos: comp.select('NDVI').reduceRegion({reducer: ee.Reducer.count(), geometry: aoi, scale: 10, maxPixels: 1e9}),
+    total: ee.Image.constant(1).clip(aoi).reduceRegion({reducer: ee.Reducer.count(), geometry: aoi, scale: 10, maxPixels: 1e9})
+  }), {}));
+  var medias = ee.Dictionary(datos.get('medias', {}));
+  var validos = ee.Number(ee.Dictionary(datos.get('validos', {})).get('NDVI', 0));
+  var total = ee.Number(ee.Dictionary(datos.get('total', {})).get('constant', 0));
   var props = {periodo_inicio: p[0], periodo_fin: p[1]};
   props['NDVI_mean'] = ee.Algorithms.If(medias.contains('NDVI'), medias.get('NDVI'), null);
-  props.n_imagenes = n;
+  props.n_escenas = n;   // escenas que tocan la zona, antes de la máscara de nubes
+  props.pct_zona_con_dato = ee.Algorithms.If(total.gt(0), validos.divide(total).multiply(1000).round().divide(10), null);
   return ee.Feature(null, props);
 }));
 print(serie);
 print(ui.Chart.feature.byFeature(serie, 'periodo_inicio', ['NDVI_mean']));
 // Muestra el resultado en el mapa. Para ver otro índice, cambiá el nombre de la banda;
-// min y max fijan el rango de colores.
+// min y max fijan el rango de colores (son colores, no umbrales de severidad).
 Map.centerObject(aoi);
 Map.addLayer(col.median().select('NDVI'), {min: 0, max: 1, palette: ['FFFFFF', 'CE7E45', 'FCD163', '66A000', '207401', '056201', '011301']}, 'NDVI');
