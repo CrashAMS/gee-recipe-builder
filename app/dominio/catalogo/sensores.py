@@ -9,6 +9,8 @@ Sólo ópticos ([F0] decisión 2): S2 ×4, Landsat 4-9 C1 SR / C2 L2, MODIS GQ/G
 en /006/ y /061/. SAR excluido (S1_GRD, PALSAR). Sentinel-3 no soporta índices (sólo
 aparece en maskClouds del lado de ee_extra, no en lookupPlatform de índices)."""
 from __future__ import annotations
+
+from app.dominio.avisos import NOTA_SLC
 from dataclasses import dataclass
 
 
@@ -347,6 +349,8 @@ def descripcion_sensor(p: PerfilSensor) -> str:
                  "para que fechas de antes y después sean comparables.")
     if _es_tier2(p):
         nota += " Tier 2: menor calidad geométrica."
+    if "/LE07/" in cid:
+        nota += " " + NOTA_SLC
     return (texto + " " + nota.strip()).strip()
 
 
