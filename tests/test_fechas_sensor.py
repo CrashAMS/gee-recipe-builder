@@ -84,3 +84,17 @@ def test_descripcion_visible_del_sensor_explica_sr(form):
     solo(f, "NBR")
     assert "SR = reflectancia de superficie" in f.lbl_desc_sensor.text()
     assert not f.lbl_desc_sensor.isHidden()
+
+
+def test_serie_con_demasiados_periodos_avisa_y_sugiere(form):
+    f = form
+    f.fecha_inicio.setDate(QDate(2013, 8, 1))
+    f.fecha_fin.setDate(QDate(2020, 1, 1))
+    f.combo_sensor.setCurrentIndex(f.combo_sensor.findText("Landsat 8 C2 L2 (T1)"))
+    f.combo_producto.setCurrentIndex(f.combo_producto.findData(Producto.SERIE_TEMPORAL))
+    f.combo_periodo.setCurrentIndex(f.combo_periodo.findData("16_dias"))
+    msg = f.motivo_bloqueo()
+    assert msg and "147 períodos" in msg and "Anual (7)" in msg
+    assert f.lbl_fechas.text() == msg
+    f.combo_periodo.setCurrentIndex(f.combo_periodo.findData("anual"))
+    assert f.motivo_bloqueo() is None

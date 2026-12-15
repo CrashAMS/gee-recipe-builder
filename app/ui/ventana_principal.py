@@ -876,7 +876,12 @@ class VentanaPrincipal(QMainWindow):
             sp.blockSignals(True)
             sp.setValue(float(resultado.vis[clave]))
             sp.blockSignals(False)
-        self.lbl_preview.setText("Preview cargado ✓ — el índice se pintó sobre el mapa.")
+        if self.form.producto_actual() is Producto.SERIE_TEMPORAL:
+            # el mapa no es la serie: sin esta aclaración parece que la serie "no hizo nada"
+            self.lbl_preview.setText("Preview cargado ✓ — el mapa muestra una sola imagen de todo el "
+                                     "rango. La serie (un valor por período) se calcula con el botón verde.")
+        else:
+            self.lbl_preview.setText("Preview cargado ✓ — el índice se pintó sobre el mapa.")
         self.lbl_preview.setToolTip("")
         tema.marcar(self.lbl_preview, "estado", "ok")
         self.statusBar().showMessage("Preview cargado.")
