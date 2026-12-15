@@ -23,7 +23,8 @@ function maskS2clouds(col){
     var isCloudShadow = img.select('CLOUD_MASK').add(img.select('SHADOW_MASK')).gt(0)
       .focalMin(20, 'circle', 'meters').focalMax(50, 'circle', 'meters')
       .rename('CLOUD_SHADOW_MASK');
-    return img.addBands(isCloudShadow).updateMask(isCloudShadow.not());
+    var nieve = img.select('SCL').eq(11);
+    return img.addBands(isCloudShadow).updateMask(isCloudShadow.not().and(nieve.not()));
   });
 }
 // Función que pasa los valores crudos a reflectancia/temperatura real.
@@ -35,7 +36,8 @@ var col = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
   .filterBounds(aoi)
   .filterDate('2021-06-01', '2023-03-01')
   .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 30));  // Descarta las escenas con más nubes que el umbral. Para ser más estricto, bajá el número.
-// Máscara de nubes y sombras: deja sin dato los píxeles nublados.
+// Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve.
+// Saca las nubes (probabilidad de nube de 60 % o más), sus sombras y la nieve o el hielo (SCL = 11). No saca bruma ni aerosoles.
 col = maskS2clouds(col);
 // Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
 col = col.map(escalarS2);

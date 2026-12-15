@@ -1,3 +1,4 @@
+from app.dominio.catalogo.propios import EXPRESIONES_PROPIAS
 from app.dominio.catalogo.indices import cargar_catalogo, sensores_de_indice, simbolos_banda
 
 
@@ -24,7 +25,9 @@ def test_kernel_kndvi_incluido_y_resuelto():
     kndvi = cargar_catalogo()["kNDVI"]          # DEC-F1-kernel: incluido
     assert kndvi.es_kernel
     assert kndvi.bandas_requeridas == frozenset({"N", "R"})
-    assert "sigma" in {p.nombre for p in kndvi.parametros_ajustables}
+    # kNDVI = tanh(NDVI²) (sigma = 0,5·(N+R) por píxel): sin sigma fijo que ajustar
+    assert "sigma" not in {p.nombre for p in kndvi.parametros_ajustables}
+    assert "kNDVI" in EXPRESIONES_PROPIAS
 
 
 def test_kernel_kevi_incluye_L_como_parametro_no_banda():

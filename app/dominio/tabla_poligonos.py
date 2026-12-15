@@ -2,7 +2,7 @@
 
 La tabla tiene una fila por feature del shapefile/GeoJSON: primero sus properties
 (orden del primer feature, unión estable) y luego, por índice y en el orden de la
-receta, `<indice>_mean, _min, _max, _std, _n`. Sin geometría ni `system:index`.
+receta, `<indice>_mean, _min, _max, _std, _n` (la orientación: `_mean` circular, `_R`, `_n`). Sin geometría ni `system:index`.
 """
 from __future__ import annotations
 
@@ -19,8 +19,19 @@ SUFIJOS: tuple[str, ...] = ("mean", "min", "max", "std", "n")
 SALIDAS_REDUCER: tuple[str, ...] = ("mean", "min", "max", "stdDev", "count")
 
 
+# La orientación es un ángulo: no se promedia ni se le saca desvío/mín/máx como número. Se resume con
+# la media circular (grados 0-360) y la longitud media del vector R (0-1: cerca de 1 = todas las
+# orientaciones apuntan al mismo lado; cerca de 0 = dispersas).
+INDICE_CIRCULAR = "orientacion"
+SUFIJOS_CIRCULAR: tuple[str, ...] = ("mean", "R", "n")
+
+
+def es_circular(indice: str) -> bool:
+    return indice == INDICE_CIRCULAR
+
+
 def columnas_estadistica(indice: str) -> list[str]:
-    return [f"{indice}_{s}" for s in SUFIJOS]
+    return [f"{indice}_{s}" for s in (SUFIJOS_CIRCULAR if es_circular(indice) else SUFIJOS)]
 
 
 def nombres_propiedades(fc: dict) -> list[str]:

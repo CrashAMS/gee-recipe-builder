@@ -18,6 +18,7 @@ class _ColFake:
     def filterDate(self, *a): return self._paso("filterDate", *a)
     def filter(self, *a): return self._paso("filter", *a)
     def maskClouds(self): return self._paso("maskClouds")
+    def map(self, fn): return self._paso("map")        # máscara de calidad adicional (mascara_extra)
     def scaleAndOffset(self): return self._paso("scaleAndOffset")
     def spectralIndices(self, *a, **k): return self._paso("spectralIndices", *a)
     def median(self): return self._paso("median")

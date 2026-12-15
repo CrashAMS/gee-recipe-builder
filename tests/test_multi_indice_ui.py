@@ -41,7 +41,7 @@ def _tildar(form, sn, marcar=True):
 
 
 def _receta(**kw):
-    base = dict(sensor="COPERNICUS/S2_SR", indices=["NDVI"],
+    base = dict(sensor="COPERNICUS/S2_SR_HARMONIZED", indices=["NDVI"],
                 geometria=desde_bbox(-59.0, -35.0, -58.0, -34.0),
                 fecha_inicio="2024-01-01", fecha_fin="2024-02-01", mascara_nubes=True,
                 composicion="mean", salida="preview", escala=20)
@@ -158,12 +158,25 @@ def test_sensores_son_la_interseccion(ventana):
 def test_parametro_compartido_tiene_un_solo_spinbox_y_valores_planos(ventana):
     f = ventana.form
     _principal(f, "EVI")                                 # EVI: C1 C2 L g
-    _tildar(f, "SAVI")                                   # SAVI: L (compartido)
+    _tildar(f, "SARVI")                                  # SARVI: L (compartido con EVI)
     assert list(f.panel_params._spins) == ["C1", "C2", "L", "g"]
     assert set(f.panel_params.valores()) == {"C1", "C2", "L", "g"}
     textos = [lbl.text() for lbl in f.panel_params.findChildren(QLabel)]
     assert any("L (compartido con EVI)" in t for t in textos)
     assert set(f.receta_actual().parametros) == {"C1", "C2", "L", "g"}
+
+
+def test_savi_tiene_su_propio_L_distinto_del_de_evi(ventana):
+    """Revisión de dominio #14: SAVI = 0,5 (Huete 1988) y EVI = 1; ya no comparten el parámetro."""
+    f = ventana.form
+    _principal(f, "EVI")
+    _tildar(f, "SAVI")
+    assert set(f.panel_params._spins) == {"C1", "C2", "L", "g", "SAVI.L"}
+    v = f.panel_params.valores()
+    assert v["L"] == pytest.approx(1.0) and v["SAVI.L"] == pytest.approx(0.5)
+    f.panel_params._spins["L"].setValue(0.7)             # tocar el de EVI no mueve el de SAVI
+    assert f.panel_params.valores()["SAVI.L"] == pytest.approx(0.5)
+    assert f.receta_actual().parametros["SAVI.L"] == pytest.approx(0.5)
 
 
 def test_tildar_conserva_parametros_editados(ventana):
@@ -179,7 +192,7 @@ def test_cargar_receta_con_tres_indices_restaura_todo(ventana):
     avisos = ventana.form.cargar_receta(RecetaCargada(r, BBOX))
     f = ventana.form
     assert f.indices_seleccionados() == ["NDVI", "EVI", "NDWI"]
-    assert f.combo_sensor.currentData().collection_id == "COPERNICUS/S2_SR"
+    assert f.combo_sensor.currentData().collection_id == "COPERNICUS/S2_SR_HARMONIZED"
     assert f.panel_params.valores()["L"] == pytest.approx(0.9)
     assert f.panel_params.valores()["g"] == pytest.approx(2.0)
     assert not any("índices" in a for a in avisos)

@@ -2,15 +2,52 @@
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.receta import Receta
 from app.dominio.receta import Salida as DestinoSalida
-from app.dominio.compilador.base import geojson_py, reducer_tabla_py, reductor
+from app.dominio.compilador.base import geojson_py, orientacion_py, reducer_tabla_py, reductor
+from app.dominio.tabla_poligonos import es_circular
 from app.dominio.compilador import comentarios as _c
+from app.dominio.compilador import mascara_extra as _mx
+from app.dominio.catalogo.sensores import PERFILES
+from app.dominio.catalogo.propios import descomponer
 from app.dominio.compilador.plan import (
     PlanCompilacion, Segmento, Serie, Tabla, TipoPaso, construir_plan, unir,
     verificar_tipos)
 
 
-def _params_kwargs(parametros: tuple[tuple[str, float], ...]) -> str:
-    return "".join(f", {k}={v}" for k, v in parametros)
+def _params_kwargs(parametros) -> str:
+    return "".join(f", {k}={v}" for k, v in dict(parametros).items())
+
+
+def _mascara_y_escala(plan: PlanCompilacion, sangria: str) -> list[str]:
+    """Máscara de nubes (eemont) + máscara de calidad adicional (nieve, nube dilatada, campos de
+    2 bits de MODIS: ver mascara_extra) + escala. Sin máscara adicional, la línea encadenada de siempre."""
+    mascara = plan.paso(TipoPaso.MASCARA)
+    titulo = f"{sangria}# {_c.BLOQUES['mascara'] + ' ' if mascara else ''}{_c.BLOQUES['escala']}"
+    extra = _mx.lineas_python(plan.paso(TipoPaso.FUENTE).coleccion, sangria) if mascara else []
+    if not extra:
+        return [titulo, f"{sangria}col = col." + ("maskClouds()." if mascara else "") + "scaleAndOffset()"]
+    return [titulo, f"{sangria}col = col.maskClouds()",
+            f"{sangria}# Qué saca esta máscara: {_c.texto_mascara(plan)}",
+            *extra, f"{sangria}col = col.scaleAndOffset()"]
+
+
+def _indices(plan: PlanCompilacion, sangria: str) -> list[str]:
+    """Una llamada con los índices comunes, una por índice de parámetro propio (SAVI.L) y la
+    expresión de los de fórmula propia (kNDVI = tanh(NDVI²)); ver catalogo/propios."""
+    ind = plan.paso(TipoPaso.INDICES)
+    d = descomponer(ind.nombres, ind.parametros)
+    lineas = [f"{sangria}# {_c.BLOQUES['indices']}"]
+    if d.comunes:
+        nombres = ", ".join(repr(n) for n in d.comunes)
+        lineas.append(f"{sangria}col = col.spectralIndices([{nombres}]{_params_kwargs(d.params_comunes)})")
+    for i, kw in d.propios:
+        lineas.append(f"{sangria}col = col.spectralIndices([{i!r}]{_params_kwargs(kw)})")
+    bandas = PERFILES[plan.paso(TipoPaso.FUENTE).coleccion].bandas
+    for i, expr, simbolos in d.expresiones:
+        mapa = ", ".join(f"{s!r}: img.select({bandas[s]!r})" for s in simbolos)
+        lineas += [f"{sangria}# {i}: tanh(NDVI²), la forma cerrada de Camps-Valls et al. (2021) con sigma = 0.5*(N+R)",
+                   f"{sangria}col = col.map(lambda img: img.addBands(",
+                   f"{sangria}    img.expression({expr!r}, {{{mapa}}}).rename({i!r})))"]
+    return lineas
 
 
 # Tipos que este renderer sabe emitir (lista explícita: un TipoPaso nuevo falla ruidoso).
@@ -110,6 +147,9 @@ def _tabla(t: Tabla) -> list[str]:
     lineas = [f"# {_c.BLOQUES['tabla']}",
               f"poligonos = ee.FeatureCollection({geojson_py(t.poligonos)})", "tabla = poligonos"]
     for i in t.indices:
+        if es_circular(i):
+            lineas += [f"# {_c.COMENTARIO_ORIENTACION}"] + orientacion_py(t.escala_m)
+            continue
         r = reducer_tabla_py(i)
         lineas += [f"tabla = img.select({i!r}).reduceRegions(",
                    "    collection=tabla,",
@@ -147,6 +187,10 @@ def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
         "terreno = (ee.Terrain.products(dem)",
         f"           .select({list(_elev.BANDAS_TERRAIN)!r}, {list(_elev.BANDAS_DERIVADOS)!r}))",
         f"img = terreno.select({list(terreno.derivados)!r}).clip(aoi)"]
+    if "orientacion" in terreno.derivados:
+        cuerpo.insert(4, f"# {_c.COMENTARIO_ORIENTACION_PLANA}")
+        cuerpo.insert(5, "terreno = terreno.addBands(terreno.select('orientacion').updateMask("
+                         f"terreno.select('pendiente').gte({_elev.PENDIENTE_MIN_ORIENTACION})), None, True)")
     segs: list[Segmento] = [((), _encabezado(plan)),
                             ((TipoPaso.FUENTE,), lineas), ((TipoPaso.TERRENO,), cuerpo)]
     tabla = plan.paso(TipoPaso.TABLA)
@@ -180,15 +224,11 @@ def _segmentos_comparacion(plan: PlanCompilacion) -> list[Segmento]:
         filtro.append(f"    col = col.filter(ee.Filter.lt({nubes.propiedad!r}, {nubes.umbral}))  # {_c.BLOQUES['nubes']}")
     segs.append(((TipoPaso.FILTRO_FECHAS,) + ((TipoPaso.FILTRO_NUBES,) if nubes else ()), filtro))
     tipos_me = ((TipoPaso.MASCARA,) if mascara else ()) + (TipoPaso.ESCALA,)
-    segs.append((tipos_me, [f"    # {_c.BLOQUES['mascara'] + ' ' if mascara else ''}{_c.BLOQUES['escala']}",
-                            "    col = col." + ("maskClouds()." if mascara else "") + "scaleAndOffset()"]))
-    nombres = ", ".join(repr(n) for n in indices.nombres)
-    segs.append(((TipoPaso.INDICES,),
-                 [f"    # {_c.BLOQUES['indices']}",
-                  f"    col = col.spectralIndices([{nombres}]{_params_kwargs(indices.parametros)})"]))
+    segs.append((tipos_me, _mascara_y_escala(plan, "    ")))
+    segs.append(((TipoPaso.INDICES,), _indices(plan, "    ")))
     red = plan.paso(TipoPaso.REDUCTOR)
     segs.append(((TipoPaso.REDUCTOR,),
-                 [f"    # {_c.BLOQUES['composicion']}",
+                 [f"    # {_c.texto_composicion(plan)}",
                   f"    return col.{reductor(red.composicion)}.clip(aoi)", "",
                   f"# Período antes: {fechas.inicio} al {fechas.fin} (la fecha final no se incluye).",
                   f"antes = armar_periodo({fechas.inicio!r}, {fechas.fin!r})",
@@ -239,18 +279,14 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
 
     # eemont encadena máscara y escala en una línea.
     tipos_me = ((TipoPaso.MASCARA,) if mascara else ()) + (TipoPaso.ESCALA,)
-    segs.append((tipos_me, [f"# {_c.BLOQUES['mascara'] + ' ' if mascara else ''}{_c.BLOQUES['escala']}",
-                            "col = col." + ("maskClouds()." if mascara else "") + "scaleAndOffset()"]))
-    nombres = ", ".join(repr(n) for n in indices.nombres)
-    segs.append(((TipoPaso.INDICES,),
-                 [f"# {_c.BLOQUES['indices']}",
-                  f"col = col.spectralIndices([{nombres}]{_params_kwargs(indices.parametros)})"]))
+    segs.append((tipos_me, _mascara_y_escala(plan, "")))
+    segs.append(((TipoPaso.INDICES,), _indices(plan, "")))
     serie = plan.paso(TipoPaso.SERIE)
     if serie:
         segs.append(((TipoPaso.SERIE,), _serie(serie)))
         return segs
     segs.append(((TipoPaso.REDUCTOR,),
-                 [f"# {_c.BLOQUES['composicion']}",
+                 [f"# {_c.texto_composicion(plan)}",
                   f"img = col.{reductor(plan.paso(TipoPaso.REDUCTOR).composicion)}.clip(aoi)"]))
     tabla = plan.paso(TipoPaso.TABLA)
     if tabla:

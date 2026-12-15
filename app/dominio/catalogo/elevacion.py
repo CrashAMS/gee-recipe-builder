@@ -40,6 +40,11 @@ BANDAS_TERRAIN: tuple[str, ...] = tuple(v[1] for v in DERIVADOS.values())
 BANDAS_DERIVADOS: tuple[str, ...] = tuple(DERIVADOS)
 
 
+# Por debajo de esta pendiente (grados) la orientación no está definida (zona plana: ee.Terrain da 0°,
+# que sería "norte"): el píxel queda sin dato. Umbral de uso común; asignación del proyecto.
+PENDIENTE_MIN_ORIENTACION = 2
+
+
 def es_elevacion(fuente: str) -> bool:
     return fuente == FUENTE_ELEVACION
 

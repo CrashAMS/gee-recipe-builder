@@ -283,3 +283,18 @@ def test_script_con_fc_grande_se_debouncea(ventana, shp_lotes, monkeypatch):
     ventana._debounce_script.stop()
     ventana._on_debounce_script()
     assert len(llamadas) == 1 and llamadas[0].features is not None
+
+
+def test_sombreado_en_tabla_por_poligono_se_explica(ventana, shp_lotes):
+    """Revisión de dominio #5: el sombreado no tiene interpretación por polígono; la UI da el motivo."""
+    from app.dominio.receta import MOTIVO_SOMBREADO_TABLA
+    from tests.helpers_indices import tildar
+    f = ventana.form
+    f.btn_fuente_elev.setChecked(True)
+    _shp(f, shp_lotes)
+    _elegir_tabla(f)
+    tildar(f, "sombreado")
+    assert f.receta_actual() is None
+    assert f.ultimo_error() == MOTIVO_SOMBREADO_TABLA
+    f.combo_producto.setCurrentIndex(f.combo_producto.findData(Producto.IMAGEN))
+    assert f.receta_actual() is not None                      # como imagen sí se puede

@@ -97,7 +97,9 @@ def test_cambio_de_sensor_arma_la_receta_una_vez(ventana, monkeypatch):
     f = ventana.form
     _bbox(ventana)
     _indice_con(f, "LANDSAT/LC08/C02")
-    destino = (f.combo_sensor.currentIndex() + 1) % f.combo_sensor.count()
+    # un sensor que también soporta máscara: el TOA la destilda y emite un `cambiado` más
+    destino = next(i for i in range(f.combo_sensor.count())
+                   if f.combo_sensor.itemData(i).collection_id.startswith("LANDSAT/LC08/C02"))
     llamadas = []
     original = f.receta_actual
     monkeypatch.setattr(f, "receta_actual", lambda: llamadas.append(1) or original())

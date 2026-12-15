@@ -18,11 +18,17 @@ aoi = ee.Geometry({'type': 'Polygon', 'coordinates': [[[-58.5, -34.6], [-58.4, -
 col = (ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
        .filterBounds(aoi)
        .filterDate('2023-01-01', '2023-12-31'))
-# Máscara de nubes y sombras: deja sin dato los píxeles nublados. Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
-col = col.maskClouds().scaleAndOffset()
+# Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve. Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
+col = col.maskClouds()
+# Qué saca esta máscara: Saca las nubes (probabilidad de nube de 60 % o más), sus sombras y la nieve o el hielo (SCL = 11). No saca bruma ni aerosoles.
+def mascara_calidad(img):
+    qa = img.select('SCL')
+    return img.updateMask(qa.neq(11))
+col = col.map(mascara_calidad)
+col = col.scaleAndOffset()
 # Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.spectralIndices(['EVI'], L=1.0, g=2.5)
-# Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().
+# Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 img = col.median().clip(aoi)
 # Salida: exportación a Google Drive; el avance se ve en https://code.earthengine.google.com (Tasks).
 task = ee.batch.Export.image.toDrive(image=img.select('EVI'), region=aoi, scale=10, description='EVI')

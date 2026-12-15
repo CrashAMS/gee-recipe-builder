@@ -14,10 +14,12 @@ GEE en vivo — el contrato lo fija el golden test, no la fidelidad runtime.
 from app.dominio.receta import Receta, Salida
 from app.dominio.catalogo.sensores import PERFILES
 from app.dominio.catalogo.indices import cargar_catalogo
+from app.dominio.catalogo.propios import descomponer
 from app.dominio.compilador.base import geojson_js, prop_nubes_filtro, reductor
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.errores import MascaraNoDisponibleJS
 from app.dominio.compilador import comentarios as _c
+from app.dominio.compilador import mascara_extra as _mx
 
 # --- Máscara de nubes por collection ID (ee_extra.QA.clouds.maskClouds, lookup). ---
 # Cubre los 32 IDs con soporta_mascara=True de sensores.py. Defaults de
@@ -32,7 +34,8 @@ MASCARA_JS: dict[str, str] = {
     # Python, y la lógica de sombras usa la banda SCL, exclusiva de SR).
     "COPERNICUS/S2_SR": "maskS2clouds",
     "COPERNICUS/S2_SR_HARMONIZED": "maskS2clouds",
-    # Landsat C2 L2 — QA_PIXEL bits 2 (cirrus), 3 (nube), 4 (sombra).
+    # Landsat C2 L2 — QA_PIXEL bits 1 (nube dilatada), 2 (cirro), 3 (nube), 4 (sombra), 5 (nieve):
+    # ver mascara_extra (ee_extra solo mira 2, 3 y 4).
     "LANDSAT/LC08/C02/T1_L2": "maskLandsatC2",
     "LANDSAT/LC08/C02/T2_L2": "maskLandsatC2",
     "LANDSAT/LC09/C02/T1_L2": "maskLandsatC2",
@@ -57,7 +60,8 @@ MASCARA_JS: dict[str, str] = {
     "LANDSAT/LT04/C01/T2_SR": "maskLandsatC1SR_L457",
     # MODIS GA (500m diario) y A1 (500m 8-day) — misma lógica de bits sobre
     # bandas QA distintas ("state_1km" vs "StateQA"): bit0 nube, bit2 sombra,
-    # bit8 cirrus (función "MOD09GA"/"MOD09A1" de ee_extra).
+    # bit8 cirrus (función "MOD09GA"/"MOD09A1" de ee_extra). Se aparta de ee_extra a propósito:
+    # nube (bits 0-1) y cirro (bits 8-9) son campos de 2 bits; ver mascara_extra.
     "MODIS/006/MOD09GA": "maskModisGA",
     "MODIS/006/MYD09GA": "maskModisGA",
     "MODIS/061/MOD09GA": "maskModisGA",
@@ -82,7 +86,8 @@ _DEFS_MASCARA: dict[str, str] = {
     # con los defaults de eemont (prob=60, maskShadows=true, scaledImage=false
     # -> umbral dark*1e4 sobre B8 crudo, dark=0.15, cloudDist=1000 -> dDT 100,
     # buffer=250 -> focal_max 50 m, cdi=null -> sin CDI; maskCirrus se ignora
-    # en este método — solo aplica a method='qa').
+    # en este método — solo aplica a method='qa'). Se agrega: SCL = 11 (nieve/hielo) también
+    # queda sin dato (ee_extra no lo hace; ver mascara_extra).
     "maskS2clouds": (
         "function maskS2clouds(col){\n"
         "  var s2Clouds = ee.ImageCollection('COPERNICUS/S2_CLOUD_PROBABILITY');\n"
@@ -102,16 +107,12 @@ _DEFS_MASCARA: dict[str, str] = {
         "    var isCloudShadow = img.select('CLOUD_MASK').add(img.select('SHADOW_MASK')).gt(0)\n"
         "      .focalMin(20, 'circle', 'meters').focalMax(50, 'circle', 'meters')\n"
         "      .rename('CLOUD_SHADOW_MASK');\n"
-        "    return img.addBands(isCloudShadow).updateMask(isCloudShadow.not());\n"
+        "    var nieve = img.select('SCL').eq(11);\n"
+        "    return img.addBands(isCloudShadow).updateMask(isCloudShadow.not().and(nieve.not()));\n"
         "  });\n"
         "}"
     ),
-    "maskLandsatC2": (
-        "function maskLandsatC2(img){var qa=img.select('QA_PIXEL');"
-        "var m=qa.bitwiseAnd(1<<2).eq(0).and(qa.bitwiseAnd(1<<3).eq(0))"
-        ".and(qa.bitwiseAnd(1<<4).eq(0));"
-        "return img.updateMask(m);}"
-    ),
+    "maskLandsatC2": _mx.funcion_js("maskLandsatC2", "LANDSAT/LC08/C02/T1_L2"),
     "maskLandsatC1SR_L8": (
         "function maskLandsatC1SR_L8(img){var qa=img.select('pixel_qa');"
         "var m=qa.bitwiseAnd(1<<5).eq(0).and(qa.bitwiseAnd(1<<3).eq(0));"
@@ -123,24 +124,9 @@ _DEFS_MASCARA: dict[str, str] = {
         "var mask2=img.mask().reduce(ee.Reducer.min());"
         "return img.updateMask(cloud.not()).updateMask(mask2);}"
     ),
-    "maskModisGA": (
-        "function maskModisGA(img){var qa=img.select('state_1km');"
-        "var m=qa.bitwiseAnd(1<<0).eq(0).and(qa.bitwiseAnd(1<<2).eq(0))"
-        ".and(qa.bitwiseAnd(1<<8).eq(0));"
-        "return img.updateMask(m);}"
-    ),
-    "maskModisA1": (
-        "function maskModisA1(img){var qa=img.select('StateQA');"
-        "var m=qa.bitwiseAnd(1<<0).eq(0).and(qa.bitwiseAnd(1<<2).eq(0))"
-        ".and(qa.bitwiseAnd(1<<8).eq(0));"
-        "return img.updateMask(m);}"
-    ),
-    "maskModisQ1": (
-        "function maskModisQ1(img){var qa=img.select('State');"
-        "var m=qa.bitwiseAnd(1<<0).eq(0).and(qa.bitwiseAnd(1<<2).eq(0))"
-        ".and(qa.bitwiseAnd(1<<8).eq(0));"
-        "return img.updateMask(m);}"
-    ),
+    "maskModisGA": _mx.funcion_js("maskModisGA", "MODIS/061/MOD09GA"),
+    "maskModisA1": _mx.funcion_js("maskModisA1", "MODIS/061/MOD09A1"),
+    "maskModisQ1": _mx.funcion_js("maskModisQ1", "MODIS/061/MOD09Q1"),
 }
 
 # --- Escala/offset por collection ID (ee_extra.STAC.core.scaleAndOffset). ---
@@ -241,7 +227,8 @@ _DEFS_ESCALA: dict[str, str] = {
 from app.dominio.compilador.plan import (  # noqa: E402
     Diferencia, PlanCompilacion, Segmento, Serie, Tabla, TipoPaso, construir_plan,
     unir, verificar_tipos)
-from app.dominio.compilador.base import js_str, reducer_tabla_js  # noqa: E402
+from app.dominio.compilador.base import js_str, orientacion_js, reducer_tabla_js  # noqa: E402
+from app.dominio.tabla_poligonos import es_circular  # noqa: E402
 
 
 def _params_banda_js(coleccion: str, indices: tuple[str, ...],
@@ -253,6 +240,33 @@ def _params_banda_js(coleccion: str, indices: tuple[str, ...],
     pares = [f"{s!r}: img.select({perfil.bandas[s]!r})" for s in sorted(simbolos)]
     pares += [f"{k!r}: {v}" for k, v in parametros]
     return "{" + ", ".join(pares) + "}"
+
+
+def _cuerpo_indices_js(plan: PlanCompilacion, sangria: str) -> list[str]:
+    """Cuerpo de `col.map(function(img){...})` de los índices. Una llamada con los comunes, una por
+    índice de parámetro propio (SAVI.L) y la expresión de los de fórmula propia (kNDVI =
+    tanh(NDVI²), Camps-Valls et al. 2021, sigma = 0.5*(N+R)); ver catalogo/propios.
+    Sin propios queda el `return spectral.computeIndex(...)` de siempre."""
+    ind = plan.paso(TipoPaso.INDICES)
+    coleccion = plan.paso(TipoPaso.FUENTE).coleccion
+    d = descomponer(ind.nombres, ind.parametros)
+    llamadas = []
+    if d.comunes:
+        n = ", ".join(f"'{x}'" for x in d.comunes)
+        llamadas.append(f"spectral.computeIndex(img, [{n}], "
+                        f"{_params_banda_js(coleccion, d.comunes, tuple(d.params_comunes.items()))})")
+    for i, kw in d.propios:
+        llamadas.append(f"spectral.computeIndex(img, ['{i}'], "
+                        f"{_params_banda_js(coleccion, (i,), tuple(kw.items()))})")
+    if not d.expresiones and len(llamadas) == 1:
+        return [f"{sangria}return {llamadas[0]};"]
+    lineas = [f"{sangria}img = {c};" for c in llamadas]
+    bandas = PERFILES[coleccion].bandas
+    for i, expr, simbolos in d.expresiones:
+        mapa = ", ".join(f"{s}: img.select('{bandas[s]}')" for s in simbolos)
+        lineas += [f"{sangria}// {i} = tanh(NDVI²): la forma cerrada de Camps-Valls et al. (2021) con sigma = 0.5*(N+R).",
+                   f"{sangria}img = img.addBands(img.expression('{expr}', {{{mapa}}}).rename('{i}'));"]
+    return lineas + [f"{sangria}return img;"]
 
 
 # Tipos que este renderer sabe emitir (lista explícita: un TipoPaso nuevo falla ruidoso).
@@ -354,6 +368,9 @@ def _tabla(t: Tabla, plan: PlanCompilacion) -> list[str]:
     lineas = [f"// {_c.BLOQUES['tabla']}",
               f"var poligonos = ee.FeatureCollection({geojson_js(t.poligonos)});", "var tabla = poligonos;"]
     for i in t.indices:
+        if es_circular(i):
+            lineas += [f"// {_c.COMENTARIO_ORIENTACION}"] + orientacion_js(t.escala_m)
+            continue
         r = reducer_tabla_js(i)
         lineas += [f"tabla = img.select({js_str(i)}).reduceRegions({{",
                    "  collection: tabla,",
@@ -397,6 +414,10 @@ def _segmentos_elevacion(plan: PlanCompilacion) -> list[Segmento]:
         "var terreno = ee.Terrain.products(dem)",
         f"  .select([{orig}], [{dest}]);",
         f"var img = terreno.select([{sel}]).clip(aoi);"]
+    if "orientacion" in terreno.derivados:
+        cuerpo.insert(4, f"// {_c.COMENTARIO_ORIENTACION_PLANA}")
+        cuerpo.insert(5, "terreno = terreno.addBands(terreno.select('orientacion').updateMask("
+                         f"terreno.select('pendiente').gte({_elev.PENDIENTE_MIN_ORIENTACION})), null, true);")
     segs: list[Segmento] = [((), _encabezado(plan)), ((TipoPaso.FUENTE,), lineas), ((TipoPaso.TERRENO,), cuerpo)]
     tabla = plan.paso(TipoPaso.TABLA)
     segs.append(((TipoPaso.TABLA,), _tabla(tabla, plan)) if tabla
@@ -432,18 +453,16 @@ def _segmentos_comparacion(plan: PlanCompilacion, preambulo: list[str], fn_masca
     if mascara:
         llamada = (f"col = {fn_mascara}(col);" if fn_mascara in _MASCARAS_NIVEL_COLECCION
                    else f"col = col.map({fn_mascara});")
-        segs.append(((TipoPaso.MASCARA,), [f"  // {_c.BLOQUES['mascara']}", f"  {llamada}"]))
+        segs.append(((TipoPaso.MASCARA,), [f"  // {_c.BLOQUES['mascara']}", f"  // {_c.texto_mascara(plan)}",
+                                           f"  {llamada}"]))
     segs.append(((TipoPaso.ESCALA,),
                  [f"  // {_c.BLOQUES['escala']}", f"  col = col.map({fn_escala});"] if fn_escala else []))
-    nombres = ", ".join(f"'{n}'" for n in indices.nombres)
-    params = _params_banda_js(fuente.coleccion, indices.nombres, indices.parametros)
     segs.append(((TipoPaso.INDICES,),
                  [f"  // {_c.BLOQUES['indices']}", "  col = col.map(function(img){",
-                  f"    return spectral.computeIndex(img, [{nombres}], {params});",
-                  "  });"]))
+                  *_cuerpo_indices_js(plan, "    "), "  });"]))
     red = plan.paso(TipoPaso.REDUCTOR)
     segs.append(((TipoPaso.REDUCTOR,),
-                 [f"  // {_c.BLOQUES['composicion']}",
+                 [f"  // {_c.texto_composicion(plan)}",
                   f"  return col.{reductor(red.composicion)}.clip(aoi);", "}",
                   f"// Período antes: {fechas.inicio} al {fechas.fin} (la fecha final no se incluye).",
                   f"var antes = armarPeriodo('{fechas.inicio}', '{fechas.fin}');",
@@ -517,24 +536,20 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
         segs.append(((TipoPaso.FUENTE, TipoPaso.FILTRO_FECHAS), cadena))
 
     if mascara:
-        if fn_mascara in _MASCARAS_NIVEL_COLECCION:
-            segs.append(((TipoPaso.MASCARA,), [f"// {_c.BLOQUES['mascara']}", f"col = {fn_mascara}(col);"]))
-        else:
-            segs.append(((TipoPaso.MASCARA,), [f"// {_c.BLOQUES['mascara']}", f"col = col.map({fn_mascara});"]))
+        llamada = f"col = {fn_mascara}(col);" if fn_mascara in _MASCARAS_NIVEL_COLECCION \
+            else f"col = col.map({fn_mascara});"
+        segs.append(((TipoPaso.MASCARA,), [f"// {_c.BLOQUES['mascara']}", f"// {_c.texto_mascara(plan)}", llamada]))
     # Escala sin función JS (ESCALA_JS[id] is None): el paso existe, sin texto.
     segs.append(((TipoPaso.ESCALA,), [f"// {_c.BLOQUES['escala']}", f"col = col.map({fn_escala});"] if fn_escala else []))
-    nombres = ", ".join(f"'{n}'" for n in indices.nombres)
-    params = _params_banda_js(fuente.coleccion, indices.nombres, indices.parametros)
     segs.append(((TipoPaso.INDICES,),
                  [f"// {_c.BLOQUES['indices']}", "col = col.map(function(img){",
-                  f"  return spectral.computeIndex(img, [{nombres}], {params});",
-                  "});"]))
+                  *_cuerpo_indices_js(plan, "  "), "});"]))
     serie = plan.paso(TipoPaso.SERIE)
     if serie:
         segs.append(((TipoPaso.SERIE,), _serie(serie, plan)))
         return segs
     segs.append(((TipoPaso.REDUCTOR,),
-                 [f"// {_c.BLOQUES['composicion']}",
+                 [f"// {_c.texto_composicion(plan)}",
                   f"var img = col.{reductor(plan.paso(TipoPaso.REDUCTOR).composicion)}.clip(aoi);"]))
     tabla = plan.paso(TipoPaso.TABLA)
     if tabla:

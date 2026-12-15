@@ -22,7 +22,7 @@ col = (ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
 col = col.scaleAndOffset()
 # Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.spectralIndices(['NDVI'])
-# Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().
+# Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 img = col.median().clip(aoi)
 # Salida: link de descarga directa (GeoTIFF, hasta ~32 MB); pegalo en el navegador.
 url = img.select('NDVI').getDownloadURL({'scale': 10, 'region': aoi, 'format': 'GEO_TIFF'})

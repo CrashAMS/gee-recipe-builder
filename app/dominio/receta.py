@@ -32,6 +32,9 @@ class Producto(str, Enum):
 
 # Períodos de agregación de la serie temporal (solo con producto == serie_temporal).
 PERIODOS: tuple[str, ...] = ("mensual", "16_dias", "anual")
+MOTIVO_SOMBREADO_TABLA = ("El sombreado no se puede resumir por polígono: es una imagen de luz y sombra "
+                          "con una dirección de sol fija, y su promedio no tiene interpretación. "
+                          "Destildalo o descargalo como imagen.")
 
 
 def bandas_comparacion(indices) -> list[str]:
@@ -151,6 +154,8 @@ class Receta:
             raise ValueError(
                 f"periodo solo aplica a la serie temporal; con producto "
                 f"'{self.producto.value}' debe ser None (recibí {self.periodo!r}).")
+        if elev and self.producto is Producto.TABLA_POLIGONOS and "sombreado" in ind:
+            raise ValueError(MOTIVO_SOMBREADO_TABLA)
         if self.features is not None:
             fc = self.features
             if not (isinstance(fc, dict) and fc.get("type") == "FeatureCollection"

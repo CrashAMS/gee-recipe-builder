@@ -9,6 +9,7 @@ from pathlib import Path
 from app.dominio.errores import SimboloDesconocido
 from app.dominio.catalogo.kernel import resolver_kernel, es_simbolo_kernel
 from app.dominio.catalogo.sensores import sensores_compatibles
+from app.dominio.catalogo import propios as _propios
 
 _VENDOR = Path(__file__).parent / "vendor"
 
@@ -67,6 +68,12 @@ def _clasificar(short_name: str, bands: list[str]) -> tuple[frozenset[str], dict
                 params[k] = ParametroAjustable(k, v, consts.get(k, {}).get("description", ""))
         else:
             raise SimboloDesconocido(f"{short_name}: símbolo '{s}' no es banda, constante ni kernel")
+    for nombre, (default, desc) in _propios.PARAMS_PROPIOS.get(short_name, {}).items():
+        params.pop(nombre, None)                      # propio del índice: no se comparte
+        k = _propios.clave(short_name, nombre)
+        params[k] = ParametroAjustable(k, default, desc)
+    if short_name in _propios.EXPRESIONES_PROPIAS:
+        params.pop("sigma", None)                     # kNDVI = tanh(NDVI²): sin sigma que ajustar
     return frozenset(bandas), params
 
 

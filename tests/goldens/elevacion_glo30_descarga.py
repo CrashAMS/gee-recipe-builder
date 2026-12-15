@@ -23,6 +23,8 @@ dem = dem.rename('elevation')
 # editá la lista de bandas de select.
 terreno = (ee.Terrain.products(dem)
            .select(['elevation', 'slope', 'aspect', 'hillshade'], ['elevacion', 'pendiente', 'orientacion', 'sombreado']))
+# La orientación queda sin dato donde la pendiente es menor a 2° (zona plana: no tiene orientación).
+terreno = terreno.addBands(terreno.select('orientacion').updateMask(terreno.select('pendiente').gte(2)), None, True)
 img = terreno.select(['elevacion', 'pendiente', 'orientacion', 'sombreado']).clip(aoi)
 # Salida: link de descarga directa (GeoTIFF, hasta ~32 MB); pegalo en el navegador.
 url = img.select(['elevacion', 'pendiente', 'orientacion', 'sombreado']).getDownloadURL({'scale': 30, 'region': aoi, 'format': 'GEO_TIFF'})

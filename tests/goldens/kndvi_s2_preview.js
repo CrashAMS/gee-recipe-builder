@@ -16,9 +16,11 @@ var col = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
 col = col.map(escalarS2);
 // Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.map(function(img){
-  return spectral.computeIndex(img, ['kNDVI'], {'N': img.select('B8'), 'R': img.select('B4')});
+  // kNDVI = tanh(NDVI²): la forma cerrada de Camps-Valls et al. (2021) con sigma = 0.5*(N+R).
+  img = img.addBands(img.expression('tanh(((N - R) / (N + R)) ** 2)', {N: img.select('B8'), R: img.select('B4')}).rename('kNDVI'));
+  return img;
 });
-// Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().
+// Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 var img = col.median().clip(aoi);
 // Muestra el resultado en el mapa. Para ver otro índice, cambiá el nombre de la banda;
 // min y max fijan el rango de colores.

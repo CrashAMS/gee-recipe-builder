@@ -15,7 +15,8 @@ from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
 from app.dominio.estimador import aviso_de_tamano
 from app.dominio.errores import DemasiadosPeriodos, FuenteAOIError
 from app.dominio.periodos import TOPE_PERIODOS, periodos
-from app.dominio.receta import PERIODOS, Composicion, Producto, Receta, Salida, bandas_comparacion
+from app.dominio.receta import (
+    MOTIVO_SOMBREADO_TABLA, PERIODOS, Composicion, Producto, Receta, Salida, bandas_comparacion)
 from app.ui import tema
 from app.ui.chips_indices import ChipsIndices
 from app.ui.widget_parametros import PanelParametros
@@ -23,7 +24,7 @@ from app.ui.widget_aoi import SelectorAOI
 
 COMPOSICIONES = [
     ("Mediana", "median"), ("Media", "mean"), ("Mínimo", "min"),
-    ("Máximo", "max"), ("Mosaico (más reciente)", "mosaic"),
+    ("Máximo", "max"), ("Mosaico (dato más reciente)", "mosaic"),
 ]
 SALIDAS = [  # (etiqueta, valor, habilitada) — valores = Salida.*.value de F1 ("descarga", no "disco")
     ("Descarga a disco", "descarga", True),
@@ -271,7 +272,8 @@ class PanelFormulario(QWidget):
         self.chk_nubes.setToolTip(_TIP_NUBES)
         self.combo_comp.setToolTip(
             "Cómo se combinan las imágenes del período en una sola: mediana (típico), media, "
-            "máximo, mínimo o mosaico (la más reciente encima).")
+            "máximo, mínimo o mosaico. Mosaico: para cada píxel, el dato válido más reciente; "
+            "distintos píxeles pueden ser de distintas fechas.")
         self.spin_escala.setToolTip("Metros por píxel: más grande = menos detalle y archivo más chico.")
         self.combo_producto.setToolTip(
             "Qué se obtiene: una imagen, una serie en el tiempo o una tabla con una fila por polígono.")
@@ -770,7 +772,7 @@ class PanelFormulario(QWidget):
                 f"El sensor {sen.display_name} no tiene máscara de nubes automática."
             )
         else:
-            self.chk_mascara.setToolTip("")
+            self.chk_mascara.setToolTip(catalogo.descripcion_mascara(sen.collection_id))
             if not self._mascara_destildada:     # tildada por defecto salvo elección manual del usuario
                 self.chk_mascara.setChecked(True)
         hay_prop_nubes = catalogo.propiedad_nubes(sen.collection_id) is not None
@@ -1096,6 +1098,9 @@ class PanelFormulario(QWidget):
             self._error_receta = ("La tabla por polígono requiere un shapefile o GeoJSON con "
                                   "polígonos; no está disponible con rectángulo ni dibujo.")
             return None
+        if tabla and self._es_elev() and "sombreado" in self.indices_seleccionados():
+            self._error_receta = MOTIVO_SOMBREADO_TABLA
+            return None
         msg_fechas = self._mensaje_fechas()
         if msg_fechas:
             self._error_receta = msg_fechas
@@ -1161,12 +1166,12 @@ class PanelFormulario(QWidget):
             equiv = catalogo.equivalente_vigente(sensor_id)
             if equiv in ids:
                 nuevo = catalogo.PERFILES[equiv].display_name
-                sensor_id = equiv
-                aviso_sensor = (f"{viejo} fue discontinuada por Google: se seleccionó {nuevo}. "
+                sensor_id_viejo, sensor_id = sensor_id, equiv
+                aviso_sensor = (f"{viejo} {catalogo.motivo_deprecacion(sensor_id_viejo)}: se seleccionó {nuevo}. "
                                 f"Revisá que sea lo que querés antes de ejecutar.")
             else:
                 raise ValueError(
-                    f"{viejo} fue discontinuada por Google y no hay un equivalente compatible con "
+                    f"{viejo} {catalogo.motivo_deprecacion(sensor_id)} y no hay un equivalente compatible con "
                     f"{', '.join(r.indices)}: elegí otro sensor.")
         if sensor_id not in ids:
             raise ValueError(

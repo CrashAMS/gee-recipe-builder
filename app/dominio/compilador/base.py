@@ -46,9 +46,11 @@ def geojson_js(geom: dict) -> str:
 
 
 def reductor(comp: Composicion) -> str:
+    """Método de composición. El mosaico ordena por fecha antes: `mosaic()` deja arriba la
+    ÚLTIMA imagen del orden de la colección (en Landsat, por path/row), no la más reciente."""
     return {Composicion.MEDIANA: "median()", Composicion.MEDIA: "mean()",
             Composicion.MAXIMO: "max()", Composicion.MINIMO: "min()",
-            Composicion.MOSAICO: "mosaic()"}[comp]
+            Composicion.MOSAICO: "sort('system:time_start').mosaic()"}[comp]
 
 
 def reducer_tabla_js(indice: str, sangria: str = "    ") -> list[str]:
@@ -69,3 +71,51 @@ def reducer_tabla_py(indice: str, sangria: str = "         ") -> list[str]:
         lineas.append(f"{sangria}.combine(ee.Reducer.{nombre}(), sharedInputs=True)")
     lineas.append(f"{sangria}.setOutputs({columnas_estadistica(indice)!r})")
     return lineas
+
+
+def orientacion_js(escala: int) -> list[str]:
+    """Orientación en la tabla por polígono (JS): media circular (atan2 de las medias de sen y cos, en
+    grados 0-360), R (longitud media del vector, 0-1) y n. Mismo cálculo que el ejecutor y Python."""
+    return [
+        "var rad = img.select('orientacion').multiply(Math.PI / 180);",
+        "var vec = ee.Image.cat([rad.sin().rename('orientacion_sen'), rad.cos().rename('orientacion_cos')]);",
+        f"tabla = vec.reduceRegions({{collection: tabla, reducer: ee.Reducer.mean(), scale: {escala}}});",
+        "tabla = img.select('orientacion').reduceRegions({",
+        "  collection: tabla,",
+        "  reducer: ee.Reducer.count().setOutputs(['orientacion_n']),",
+        f"  scale: {escala}",
+        "});",
+        "tabla = tabla.map(function(f){",
+        "  var n = ee.Number(f.get('orientacion_n'));",
+        "  var s = ee.Number(ee.Algorithms.If(n.gt(0), f.get('orientacion_sen'), 0));",
+        "  var c = ee.Number(ee.Algorithms.If(n.gt(0), f.get('orientacion_cos'), 0));",
+        "  var media = s.atan2(c).multiply(180 / Math.PI).add(360).mod(360);",
+        "  return f.set({orientacion_mean: ee.Algorithms.If(n.gt(0), media, null),",
+        "                orientacion_R: ee.Algorithms.If(n.gt(0), s.hypot(c), null)});",
+        "});",
+    ]
+
+
+def orientacion_py(escala: int) -> list[str]:
+    """Idem `orientacion_js` en Python (earthengine-api)."""
+    return [
+        "rad = img.select('orientacion').multiply(0.017453292519943295)  # grados a radianes",
+        "vec = ee.Image.cat([rad.sin().rename('orientacion_sen'), rad.cos().rename('orientacion_cos')])",
+        f"tabla = vec.reduceRegions(collection=tabla, reducer=ee.Reducer.mean(), scale={escala})",
+        "tabla = img.select('orientacion').reduceRegions(",
+        "    collection=tabla,",
+        "    reducer=ee.Reducer.count().setOutputs(['orientacion_n']),",
+        f"    scale={escala})",
+        "",
+        "",
+        "def media_circular(f):",
+        "    n = ee.Number(f.get('orientacion_n'))",
+        "    s = ee.Number(ee.Algorithms.If(n.gt(0), f.get('orientacion_sen'), 0))",
+        "    c = ee.Number(ee.Algorithms.If(n.gt(0), f.get('orientacion_cos'), 0))",
+        "    media = s.atan2(c).multiply(57.29577951308232).add(360).mod(360)  # radianes a grados, 0-360",
+        "    return f.set({'orientacion_mean': ee.Algorithms.If(n.gt(0), media, None),",
+        "                  'orientacion_R': ee.Algorithms.If(n.gt(0), s.hypot(c), None)})",
+        "",
+        "",
+        "tabla = tabla.map(media_circular)",
+    ]

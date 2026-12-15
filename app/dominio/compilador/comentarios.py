@@ -1,6 +1,7 @@
 """Textos en castellano que hacen que el script se explique solo (encabezado, comentarios por
 bloque, paleta del mapa). Sin sintaxis de dialecto: cada dialecto antepone su prefijo de comentario."""
 from app.dominio.catalogo import elevacion as _elev
+from app.dominio.catalogo.sensores import descripcion_mascara
 from app.dominio.catalogo.indices import POLARIDAD_INVERTIDA, cargar_catalogo
 from app.dominio.compilador.plan import PlanCompilacion, TipoPaso
 from app.dominio.receta import Composicion
@@ -97,6 +98,20 @@ def resumen(plan: PlanCompilacion) -> list[str]:
             f"Salida: {_destino(plan)}."]
 
 
+def texto_composicion(plan: PlanCompilacion) -> str:
+    """Comentario del bloque de composición; con mosaico explica qué fecha toma cada píxel."""
+    serie = plan.paso(TipoPaso.SERIE)
+    comp = serie.reductor if serie else plan.paso(TipoPaso.REDUCTOR).composicion
+    extra = (" Mosaico: para cada píxel, el dato válido más reciente; distintos píxeles pueden ser de "
+             "distintas fechas." if comp is Composicion.MOSAICO else "")
+    return BLOQUES["composicion"] + extra
+
+
+def texto_mascara(plan: PlanCompilacion) -> str:
+    """Qué saca y qué no la máscara de la colección del plan ("" si no hay máscara)."""
+    return descripcion_mascara(plan.paso(TipoPaso.FUENTE).coleccion) if plan.paso(TipoPaso.MASCARA) else ""
+
+
 def usa_eemont(plan: PlanCompilacion) -> bool:
     return plan.paso(TipoPaso.TERRENO) is None
 
@@ -107,16 +122,25 @@ BLOQUES = {
     "aoi_rect": "Zona de estudio: el recuadro de coordenadas (GeoJSON, lon/lat). Para otra zona, reemplazá las coordenadas.",
     "coleccion": "Colección de imágenes y período. Para otro período, cambiá las fechas de filterDate.",
     "nubes": "Descarta las escenas con más nubes que el umbral. Para ser más estricto, bajá el número.",
-    "mascara": "Máscara de nubes y sombras: deja sin dato los píxeles nublados.",
+    "mascara": "Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve.",
     "escala": "Convierte los valores crudos del sensor a reflectancia (o temperatura) real.",
     "indices": "Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.",
-    "composicion": "Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().",
+    "composicion": "Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().",
     "periodo": "Arma la imagen de un período (fechas, nubes, máscara, escala, índices y composición). Se usa dos veces: antes y después.",
     "diferencia": "Compara los dos períodos: por cada índice, la imagen de antes, la de después y su diferencia.",
     "serie": "Serie temporal: un valor medio por período dentro de la zona. Para otros períodos, editá la lista.",
     "tabla": "Estadísticas (media, mínimo, máximo, desvío y cantidad de píxeles) por cada polígono.",
     "terreno": "Pendiente, orientación y sombreado se derivan de la elevación.",
 }
+
+
+COMENTARIO_ORIENTACION = (
+    "La orientación es un ángulo: no se promedia como número (350° y 10° darían 180°). Se resume con la media "
+    "circular (grados, 0 a 360) y R, la longitud media del vector (0 a 1: cerca de 1 = todas miran al mismo "
+    "lado; cerca de 0 = dispersas).")
+COMENTARIO_ORIENTACION_PLANA = (
+    f"La orientación queda sin dato donde la pendiente es menor a {_elev.PENDIENTE_MIN_ORIENTACION}° "
+    "(zona plana: no tiene orientación).")
 
 
 def comentario_aoi(geometria: dict) -> str:

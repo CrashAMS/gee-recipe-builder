@@ -59,7 +59,7 @@ def test_tooltips_de_sensor(ventana):
     solo(f, "NDVI")
     tip = f.combo_sensor.itemData(0, Qt.ItemDataRole.ToolTipRole)
     assert "10 m" in tip and "2017" in tip and "admite máscara" in tip and "SR" in tip
-    k = _ids(f).index("COPERNICUS/S2")
+    k = _ids(f).index("COPERNICUS/S2_HARMONIZED")
     assert "TOA" in f.combo_sensor.itemData(k, Qt.ItemDataRole.ToolTipRole)
     k = _ids(f).index("LANDSAT/LC08/C02/T2_L2")
     assert "Tier 2" in f.combo_sensor.itemData(k, Qt.ItemDataRole.ToolTipRole)
@@ -81,7 +81,10 @@ def test_receta_vieja_modis_006_pasa_a_061(ventana):
 
 def test_compilador_entiende_ids_viejos():
     assert catalogo.equivalente_vigente("LANDSAT/LT05/C01/T2_SR") == "LANDSAT/LT05/C02/T2_L2"
-    assert catalogo.equivalente_vigente("COPERNICUS/S2_SR") is None
+    assert catalogo.equivalente_vigente("COPERNICUS/S2_SR") == "COPERNICUS/S2_SR_HARMONIZED"
+    assert catalogo.equivalente_vigente("COPERNICUS/S2") == "COPERNICUS/S2_HARMONIZED"
+    assert catalogo.equivalente_vigente("COPERNICUS/S2_SR_HARMONIZED") is None
+    assert catalogo.PERFILES["COPERNICUS/S2_SR"].deprecada
     assert catalogo.PERFILES["LANDSAT/LC08/C01/T1_SR"].deprecada
 
 

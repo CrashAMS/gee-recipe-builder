@@ -20,8 +20,14 @@ col = (ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
        .filterDate('2021-06-01', '2023-03-01')
        # Descarta las escenas con más nubes que el umbral. Para ser más estricto, bajá el número.
        .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 30)))
-# Máscara de nubes y sombras: deja sin dato los píxeles nublados. Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
-col = col.maskClouds().scaleAndOffset()
+# Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve. Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
+col = col.maskClouds()
+# Qué saca esta máscara: Saca las nubes (probabilidad de nube de 60 % o más), sus sombras y la nieve o el hielo (SCL = 11). No saca bruma ni aerosoles.
+def mascara_calidad(img):
+    qa = img.select('SCL')
+    return img.updateMask(qa.neq(11))
+col = col.map(mascara_calidad)
+col = col.scaleAndOffset()
 # Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.spectralIndices(['NDVI', 'EVI'])
 # Serie temporal: un valor medio por período dentro de la zona. Para otros períodos, editá la lista.
