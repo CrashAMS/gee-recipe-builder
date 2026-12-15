@@ -21,8 +21,10 @@ col = (ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
 # Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
 col = col.scaleAndOffset()
 # Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
-col = col.spectralIndices(['kNDVI'])
-# Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().
+# kNDVI: tanh(NDVI²), la forma cerrada de Camps-Valls et al. (2021) con sigma = 0.5*(N+R)
+col = col.map(lambda img: img.addBands(
+    img.expression('tanh(((N - R) / (N + R)) ** 2)', {'N': img.select('B8'), 'R': img.select('B4')}).rename('kNDVI')))
+# Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 img = col.median().clip(aoi)
 # Salida: vista previa. img.select('kNDVI').getMapId(vis_params) -> tile URL
 

@@ -20,11 +20,17 @@ col = (ee.ImageCollection('LANDSAT/LC08/C02/T1_L2')
        .filterDate('2023-01-01', '2023-12-31')
        # Descarta las escenas con más nubes que el umbral. Para ser más estricto, bajá el número.
        .filter(ee.Filter.lt('CLOUD_COVER', 30)))
-# Máscara de nubes y sombras: deja sin dato los píxeles nublados. Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
-col = col.maskClouds().scaleAndOffset()
+# Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve. Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
+col = col.maskClouds()
+# Qué saca esta máscara: Saca las nubes, los bordes de nube (nube dilatada), las sombras y la nieve, y los cirros en Landsat 8 y 9 (QA_PIXEL, bits 1 a 5). No saca bruma ni aerosoles.
+def mascara_calidad(img):
+    qa = img.select('QA_PIXEL')
+    return img.updateMask(qa.bitwiseAnd(1 << 1).eq(0).And(qa.bitwiseAnd(1 << 2).eq(0)).And(qa.bitwiseAnd(1 << 3).eq(0)).And(qa.bitwiseAnd(1 << 4).eq(0)).And(qa.bitwiseAnd(1 << 5).eq(0)))
+col = col.map(mascara_calidad)
+col = col.scaleAndOffset()
 # Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.spectralIndices(['NDVI'])
-# Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().
+# Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 img = col.median().clip(aoi)
 # Salida: link de descarga directa (GeoTIFF, hasta ~32 MB); pegalo en el navegador.
 url = img.select('NDVI').getDownloadURL({'scale': 10, 'region': aoi, 'format': 'GEO_TIFF'})

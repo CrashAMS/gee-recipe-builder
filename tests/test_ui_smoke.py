@@ -342,7 +342,7 @@ def test_cargar_receta_restaura_producto_y_periodo_sin_aviso(ventana, qtbot):
     from app.dominio.aoi import desde_bbox
     from app.dominio.receta import Producto, Receta
     from app.dominio.receta_json import RecetaCargada
-    r = Receta(sensor="COPERNICUS/S2_SR", indices=["NDVI"], geometria=desde_bbox(-59.0, -35.0, -58.0, -34.0),
+    r = Receta(sensor="COPERNICUS/S2_SR_HARMONIZED", indices=["NDVI"], geometria=desde_bbox(-59.0, -35.0, -58.0, -34.0),
                fecha_inicio="2023-01-01", fecha_fin="2023-06-01", mascara_nubes=True,
                composicion="mean", salida="descarga", escala=20,
                producto="serie_temporal", periodo="16_dias")

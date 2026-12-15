@@ -12,13 +12,14 @@ var aoi = ee.Geometry({"type": "Polygon", "coordinates": [[[-58.5, -34.6], [-58.
 var col = ee.ImageCollection('LANDSAT/LE07/C01/T1_SR')
   .filterBounds(aoi)
   .filterDate('2023-01-01', '2023-12-31');
-// Máscara de nubes y sombras: deja sin dato los píxeles nublados.
+// Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve.
+// Saca las nubes y las sombras (pixel_qa). No saca nieve, bruma ni aerosoles.
 col = col.map(maskLandsatC1SR_L457);
 // Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.map(function(img){
   return spectral.computeIndex(img, ['NDVI'], {'N': img.select('B4'), 'R': img.select('B3')});
 });
-// Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o mosaic().
+// Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 var img = col.median().clip(aoi);
 // Muestra el resultado en el mapa. Para ver otro índice, cambiá el nombre de la banda;
 // min y max fijan el rango de colores.

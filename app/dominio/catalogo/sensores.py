@@ -12,13 +12,29 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+# Sentinel-2 sin harmonizar: desde 2022-01-25 (baseline 04.00) trae un offset de +1000 DN que
+# `escalarS2` no resta: la serie da un salto falso. Se dejan de ofrecer; las recetas viejas migran
+# a su `_HARMONIZED`.
+_S2_SIN_HARMONIZAR = {"COPERNICUS/S2": "COPERNICUS/S2_HARMONIZED",
+                      "COPERNICUS/S2_SR": "COPERNICUS/S2_SR_HARMONIZED"}
+
+
 def es_deprecada(cid: str) -> bool:
-    return "/C01/" in cid or cid.startswith("MODIS/006/")
+    return "/C01/" in cid or cid.startswith("MODIS/006/") or cid in _S2_SIN_HARMONIZAR
+
+
+def motivo_deprecacion(cid: str) -> str:
+    """Por qué ya no se ofrece una colección deprecada (para el aviso al cargar una receta vieja)."""
+    if cid in _S2_SIN_HARMONIZAR:
+        return "no está harmonizada (tiene un salto de +0,1 de reflectancia desde enero de 2022)"
+    return "fue discontinuada por Google"
 
 
 def equivalente_vigente(cid: str) -> str | None:
     """Equivalente obvio de una colección deprecada (C1 -> C2 L2 mismo satélite y tier;
-    MODIS 006 -> 061 mismo producto). None si no está deprecada o no hay equivalente."""
+    MODIS 006 -> 061 mismo producto; S2 sin harmonizar -> `_HARMONIZED`). None si no está deprecada o no hay equivalente."""
+    if cid in _S2_SIN_HARMONIZAR:
+        return _S2_SIN_HARMONIZAR[cid]
     if cid.startswith("MODIS/006/"):
         return cid.replace("MODIS/006/", "MODIS/061/", 1)
     if "/C01/" in cid and cid.endswith("_SR"):
@@ -51,8 +67,8 @@ class PerfilSensor:
 
     @property
     def deprecada(self) -> bool:
-        """Colección discontinuada por Google (Landsat C1, MODIS 006): el compilador la
-        sigue entendiendo, pero la UI ya no la ofrece."""
+        """Colección discontinuada por Google (Landsat C1, MODIS 006) o S2 sin harmonizar: el
+        compilador la sigue entendiendo, pero la UI ya no la ofrece."""
         return es_deprecada(self.collection_id)
 
 
@@ -332,3 +348,20 @@ def descripcion_sensor(p: PerfilSensor) -> str:
     if _es_tier2(p):
         nota += " Tier 2: menor calidad geométrica."
     return (texto + " " + nota.strip()).strip()
+
+
+def descripcion_mascara(cid: str) -> str:
+    """Qué saca (y qué no) la máscara de nubes de una colección. Cada afirmación sale de la
+    máscara que emite el compilador (`compilador/mascara_extra.py`, `dialecto_js.MASCARA_JS`)."""
+    if cid in ("COPERNICUS/S2_SR", "COPERNICUS/S2_SR_HARMONIZED"):
+        return ("Saca las nubes (probabilidad de nube de 60 % o más), sus sombras y la nieve o el "
+                "hielo (SCL = 11). No saca bruma ni aerosoles.")
+    if cid.startswith("LANDSAT/") and "/C02/" in cid:
+        return ("Saca las nubes, los bordes de nube (nube dilatada), las sombras y la nieve, y los "
+                "cirros en Landsat 8 y 9 (QA_PIXEL, bits 1 a 5). No saca bruma ni aerosoles.")
+    if cid.startswith("LANDSAT/"):
+        return "Saca las nubes y las sombras (pixel_qa). No saca nieve, bruma ni aerosoles."
+    if cid.startswith("MODIS/"):
+        return ("Saca las nubes (también las mixtas), las sombras y los cirros de nivel medio o alto "
+                "(estado de calidad del producto). No saca nieve.")
+    return ""

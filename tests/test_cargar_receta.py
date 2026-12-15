@@ -30,7 +30,7 @@ def ventana(qtbot, mapa_stub, monkeypatch, tmp_path):
 
 
 def _bbox_receta(**kw):
-    base = dict(sensor="COPERNICUS/S2_SR", indices=["NDVI"],
+    base = dict(sensor="COPERNICUS/S2_SR_HARMONIZED", indices=["NDVI"],
                 geometria=desde_bbox(-59.0, -35.0, -58.0, -34.0),
                 fecha_inicio="2024-01-01", fecha_fin="2024-02-01", mascara_nubes=True,
                 composicion="mean", salida="preview", escala=20)
@@ -214,3 +214,10 @@ def test_tabla_sin_shapefile_usa_features_embebidas(ventana, tmp_path, shp_lotes
     assert not any("se cargó como imagen" in a for a in avisos)
     cargada = ventana.form.receta_actual()
     assert cargada.producto is Producto.TABLA_POLIGONOS and cargada.features == fc
+
+
+def test_receta_vieja_s2_sin_harmonizar_migra_a_harmonizada_con_aviso(ventana):
+    r = _bbox_receta(sensor="COPERNICUS/S2_SR")
+    avisos = ventana.form.cargar_receta(RecetaCargada(r, BBOX))
+    assert ventana.form.combo_sensor.currentData().collection_id == "COPERNICUS/S2_SR_HARMONIZED"
+    assert any("harmonizada" in a and "se seleccionó" in a for a in avisos)

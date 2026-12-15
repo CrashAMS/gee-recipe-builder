@@ -26,14 +26,14 @@ def test_construir_imagen_mismo_orden_de_llamadas(fake_ee):
     ejecutor.construir_imagen(_sol())
     assert [n for n, _ in fake_ee.log] == [
         "ImageCollection", "filterBounds", "filterDate", "filter", "maskClouds",
-        "scaleAndOffset", "spectralIndices", "median", "select", "clip"]
+        "map", "scaleAndOffset", "spectralIndices", "median", "select", "clip"]
 
 
 def test_construir_coleccion_es_el_prefijo_sin_reducir(fake_ee):
     ejecutor.construir_coleccion(_sol())
     assert [n for n, _ in fake_ee.log] == [
         "ImageCollection", "filterBounds", "filterDate", "filter", "maskClouds",
-        "scaleAndOffset", "spectralIndices"]
+        "map", "scaleAndOffset", "spectralIndices"]
 
 
 class _Num:

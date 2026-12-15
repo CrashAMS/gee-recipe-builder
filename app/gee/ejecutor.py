@@ -1,4 +1,5 @@
 """EjecutorGEE síncrono: pipeline eemont → descarga .tif — F2."""
+import math
 from dataclasses import dataclass, field, replace
 
 import ee
@@ -7,6 +8,8 @@ import eemont  # noqa: F401  (monkeypatcha ee.ImageCollection / ee.Image)
 from app.dominio import estimador  # F1 [HALLAZGO-1.4] — ver nota abajo
 from app.dominio import tabla_poligonos as _tabla
 from app.dominio.catalogo import elevacion as _elev
+from app.dominio.catalogo import propios as _propios
+from app.dominio.compilador import mascara_extra as _mx
 from app.dominio.catalogo.indices import resta_antes_menos_despues
 from app.dominio.catalogo.sensores import PERFILES
 from app.dominio.receta import bandas_comparacion
@@ -18,7 +21,8 @@ _REDUCTORES = {
     "mean": lambda c: c.mean(),
     "min": lambda c: c.min(),
     "max": lambda c: c.max(),
-    "mosaic": lambda c: c.mosaic(),
+    # `mosaic()` deja arriba la última imagen del orden de la colección: se ordena por fecha antes.
+    "mosaic": lambda c: c.sort("system:time_start").mosaic(),
 }
 
 
@@ -83,8 +87,26 @@ def _procesar_coleccion(sol: SolicitudEjecucion, col: "ee.ImageCollection") -> "
     """mask → scale → índices (por imagen) sobre la colección ya filtrada."""
     if sol.mascara_nubes:
         col = col.maskClouds()
+        # máscara de calidad adicional (nieve, nube dilatada, campos de 2 bits de MODIS):
+        # la misma que emiten los scripts; ver compilador/mascara_extra.py
+        col = col.map(lambda img: _mx.aplicar_ee(img, sol.collection_id))
     col = col.scaleAndOffset()
-    return col.spectralIndices(list(sol.indices), **sol.params_indice)
+    return _calcular_indices(sol, col)
+
+
+def _calcular_indices(sol: SolicitudEjecucion, col: "ee.ImageCollection") -> "ee.ImageCollection":
+    """Índices comunes en una llamada; los de parámetro propio (SAVI.L) en una llamada cada uno;
+    los de expresión propia (kNDVI = tanh(NDVI²)) con `expression`. Mismo reparto que los scripts."""
+    d = _propios.descomponer(sol.indices, sol.params_indice)
+    if d.comunes:
+        col = col.spectralIndices(list(d.comunes), **d.params_comunes)
+    for indice, kw in d.propios:
+        col = col.spectralIndices([indice], **kw)
+    perfil = PERFILES[sol.collection_id]
+    for indice, expr, simbolos in d.expresiones:
+        col = col.map(lambda img, i=indice, e=expr, ss=simbolos: img.addBands(
+            img.expression(e, {s: img.select(perfil.bandas[s]) for s in ss}).rename(i)))
+    return col
 
 
 def construir_coleccion(sol: SolicitudEjecucion) -> "ee.ImageCollection":
@@ -149,6 +171,10 @@ def construir_imagen_elevacion(sol: SolicitudEjecucion) -> "ee.Image":
     _elev.validar_derivados(sol.indices)
     terreno = ee.Terrain.products(_dem(sol)).select(
         list(_elev.BANDAS_TERRAIN), list(_elev.BANDAS_DERIVADOS))
+    if "orientacion" in sol.indices:   # sin orientación donde la zona es plana (pendiente < umbral)
+        terreno = terreno.addBands(
+            terreno.select("orientacion").updateMask(
+                terreno.select("pendiente").gte(_elev.PENDIENTE_MIN_ORIENTACION)), None, True)
     return terreno.select(list(sol.indices)).clip(sol.aoi)
 
 
@@ -195,6 +221,27 @@ def _reducer_tabla(indice: str) -> "ee.Reducer":
     return r.setOutputs(_tabla.columnas_estadistica(indice))
 
 
+def _tabla_orientacion(imagen: "ee.Image", tabla: "ee.FeatureCollection", escala: float) -> "ee.FeatureCollection":
+    """Orientación por polígono: media circular (atan2 de las medias de sen y cos, grados 0-360),
+    `orientacion_R` (longitud media del vector, 0-1) y `orientacion_n`. Media aritmética, desvío y
+    mín/máx de un ángulo no tienen sentido (350° y 10° darían 180°). Igual que los scripts."""
+    rad = imagen.select("orientacion").multiply(math.pi / 180)
+    vec = ee.Image.cat([rad.sin().rename("orientacion_sen"), rad.cos().rename("orientacion_cos")])
+    tabla = vec.reduceRegions(collection=tabla, reducer=ee.Reducer.mean(), scale=escala)
+    tabla = imagen.select("orientacion").reduceRegions(
+        collection=tabla, reducer=ee.Reducer.count().setOutputs(["orientacion_n"]), scale=escala)
+
+    def circular(f):
+        n = ee.Number(f.get("orientacion_n"))
+        s = ee.Number(ee.Algorithms.If(n.gt(0), f.get("orientacion_sen"), 0))
+        c = ee.Number(ee.Algorithms.If(n.gt(0), f.get("orientacion_cos"), 0))
+        media = s.atan2(c).multiply(180 / math.pi).add(360).mod(360)
+        return f.set({"orientacion_mean": ee.Algorithms.If(n.gt(0), media, None),
+                      "orientacion_R": ee.Algorithms.If(n.gt(0), s.hypot(c), None)})
+
+    return tabla.map(circular)
+
+
 def tabla_poligonos(sol: SolicitudEjecucion, fc_geojson: dict) -> "ee.FeatureCollection":
     """Tabla por polígono (F9): un `reduceRegions` por índice encadenado sobre la FC (la salida
     de uno es la entrada del siguiente), `scale = sol.scale`, y `select` final sin geometría con
@@ -204,6 +251,9 @@ def tabla_poligonos(sol: SolicitudEjecucion, fc_geojson: dict) -> "ee.FeatureCol
     imagen = construir_imagen(sol)
     tabla = ee.FeatureCollection(fc_geojson)
     for indice in sol.indices:
+        if _tabla.es_circular(indice):
+            tabla = _tabla_orientacion(imagen, tabla, sol.scale)
+            continue
         tabla = imagen.select(indice).reduceRegions(
             collection=tabla, reducer=_reducer_tabla(indice), scale=sol.scale)
     return tabla.select(columnas, None, False)

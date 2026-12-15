@@ -13,6 +13,8 @@ dem = dem.rename('elevation');
 // editá la lista de bandas de select.
 var terreno = ee.Terrain.products(dem)
   .select(['elevation', 'slope', 'aspect', 'hillshade'], ['elevacion', 'pendiente', 'orientacion', 'sombreado']);
+// La orientación queda sin dato donde la pendiente es menor a 2° (zona plana: no tiene orientación).
+terreno = terreno.addBands(terreno.select('orientacion').updateMask(terreno.select('pendiente').gte(2)), null, true);
 var img = terreno.select(['elevacion', 'pendiente', 'orientacion', 'sombreado']).clip(aoi);
 // Muestra el resultado en el mapa. Para ver otra capa, cambiá el nombre de la banda;
 // min y max fijan el rango de colores.

@@ -5,10 +5,10 @@ from app.dominio.catalogo.indices import (
     es_estandar, explicar_siglas, TIP_ESTANDAR,
 )
 from app.dominio.catalogo.sensores import (
-    PERFILES, sensores_con_mascara, PerfilSensor, equivalente_vigente, es_deprecada,
+    PERFILES, sensores_con_mascara, PerfilSensor, equivalente_vigente, es_deprecada, motivo_deprecacion,
     ofrecibles, elegir_default, tooltip_sensor,
     sensores_que_cubren, descripcion_sensor, nombre_corto,
-    ordenar_para_ui, cubre_periodo, _es_tier2,
+    ordenar_para_ui, cubre_periodo, _es_tier2, descripcion_mascara,
 )
 from itertools import combinations
 

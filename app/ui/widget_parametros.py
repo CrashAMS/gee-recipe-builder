@@ -4,6 +4,8 @@ from __future__ import annotations
 from PySide6.QtWidgets import QWidget, QFormLayout, QDoubleSpinBox, QLabel
 from PySide6.QtCore import Signal
 
+from app.dominio.catalogo.propios import rotulo_parametro
+
 
 class PanelParametros(QWidget):
     """Reconstruye un form de spinboxes cada vez que cambia el índice."""
@@ -46,7 +48,7 @@ class PanelParametros(QWidget):
                 if desc:
                     spin.setToolTip(desc)
                 spin.valueChanged.connect(self.cambiado)
-                self._form.addRow(nombre, spin)
+                self._form.addRow(rotulo_parametro(nombre), spin)   # 'SAVI.L' se muestra como 'L'
                 self._spins[nombre] = spin
                 dueno[nombre] = short_name
         self.cambiado.emit()
@@ -55,9 +57,13 @@ class PanelParametros(QWidget):
         return {n: s.value() for n, s in self._spins.items()}
 
     def set_valores(self, valores: dict) -> None:
-        """Setea solo los nombres presentes en el panel; ignora el resto."""
+        """Setea solo los nombres presentes en el panel; ignora el resto. Una receta vieja con
+        `L` suelto llena el `SAVI.L` propio si la receta no trae el suyo."""
         for nombre, valor in valores.items():
             spin = self._spins.get(nombre)
+            if spin is None:
+                propios = [k for k in self._spins if k.endswith("." + nombre) and k not in valores]
+                spin = self._spins[propios[0]] if len(propios) == 1 else None
             if spin is not None:
                 spin.setValue(float(valor))
 
