@@ -49,13 +49,23 @@ def test_cambiar_a_landsat_pone_30m(ventana):
     assert f.spin_escala.value() == 30
 
 
-def test_escala_manual_se_conserva_al_cambiar_sensor(ventana):
+def test_escala_manual_se_conserva_entre_sensores_de_la_misma_resolucion(ventana):
     f = ventana.form
     _indice_con(f, "LANDSAT/LC08/C02")
-    f.combo_sensor.setCurrentIndex(0)
+    _elegir_sensor(f, "LANDSAT/LC09/C02")
     f.spin_escala.setValue(77)
     _elegir_sensor(f, "LANDSAT/LC08/C02")
     assert f.spin_escala.value() == 77
+
+
+def test_escala_manual_se_repone_al_cambiar_a_otra_resolucion(ventana):
+    """Revisión de dominio F2 (D4): la escala manual del sensor anterior no sobrevive a otra resolución."""
+    f = ventana.form
+    _indice_con(f, "LANDSAT/LC08/C02")
+    _elegir_sensor(f, "COPERNICUS/S2_SR_HARMONIZED")
+    f.spin_escala.setValue(77)
+    _elegir_sensor(f, "LANDSAT/LC08/C02")
+    assert f.spin_escala.value() == 30
 
 
 def test_fechas_antes_del_inicio_del_sensor_se_avisan_sin_recortar(ventana):

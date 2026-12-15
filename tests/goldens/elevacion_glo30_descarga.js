@@ -1,6 +1,7 @@
 // Generado con GEE Recipe Builder. Pegalo en https://code.earthengine.google.com y apretá Run.
 // Receta: elevación y derivados de terreno (elevacion, pendiente, orientacion, sombreado),
 // modelo digital Copernicus GLO-30 (30 m). Salida: descarga directa (GeoTIFF).
+// Modelo de superficie: incluye árboles y edificios; en zonas con bosque la pendiente se exagera en los bordes.
 
 // Zona de estudio: el recuadro de coordenadas (GeoJSON, lon/lat). Para otra zona, reemplazá las coordenadas.
 var aoi = ee.Geometry({"type": "Polygon", "coordinates": [[[-58.5, -34.6], [-58.4, -34.6], [-58.4, -34.5], [-58.5, -34.5], [-58.5, -34.6]]]});

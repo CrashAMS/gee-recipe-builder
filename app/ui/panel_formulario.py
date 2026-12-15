@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal, QDate, Qt
 
-from app.dominio import catalogo
+from app.dominio import avisos, catalogo
 from app.dominio.catalogo import elevacion as elev
 from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
 from app.dominio.estimador import aviso_de_tamano
@@ -45,7 +45,8 @@ _ETIQUETAS_PERIODO = {"mensual": "Mensual", "16_dias": "16 días", "anual": "Anu
 _TIP_NO_ELEVACION = "No aplica a elevación"
 _TIP_NUBES = "Ignora las escenas con tanta nubosidad o más; así el resultado sale más limpio."
 _DESC_ELEVACION = ("Pendiente, orientación y sombreado se calculan en Earth Engine a partir del "
-                   "modelo de elevación elegido. Fechas, máscara de nubes y composición no aplican.")
+                   "modelo de elevación elegido. Fechas, máscara de nubes y composición no aplican.\n"
+                   + avisos.NOTA_SUPERFICIE)
 _ROL_TEXTO_BASE = Qt.ItemDataRole.UserRole + 1   # texto del ítem sin el sufijo de "no disponible"
 _ROL_TIP_ESTANDAR = Qt.ItemDataRole.UserRole + 2    # "De uso frecuente" si el índice va con ★
 _ROL_FALTAN = Qt.ItemDataRole.UserRole + 3          # índices elegidos que el sensor del combo no calcula
@@ -101,6 +102,9 @@ class PanelFormulario(QWidget):
         self._error_aoi: str | None = None
         self._error_receta: str | None = None   # motivo no-zona (fechas, tabla sin polígonos)
         self._escala_manual = False          # True solo si el usuario editó la escala
+        self._cid_previo: str | None = None     # sensor espectral anterior (para reponer la escala nativa)
+        self._nativa_previa: int | None = None  # su resolución nativa
+        self._msg_escala_repuesta = ""          # "Escala repuesta a X m…" hasta que el usuario la toque
         self._aplicando_limites = False
         self._mascara_destildada = False     # el usuario destildó la máscara a mano en esta sesión
         self._indice_recien_tildado: str | None = None   # contexto del aviso de cambio de sensor
@@ -197,6 +201,9 @@ class PanelFormulario(QWidget):
         self.lbl_aviso_sensor.setProperty("nivel", "aviso")
         f_sen.addRow(self.lbl_aviso_sensor)
         f_sen.setRowVisible(self.lbl_aviso_sensor, False)
+        self.lbl_aviso_calidad = self._label_aviso()      # SLC de Landsat 7, MODIS sin máscara
+        f_sen.addRow(self.lbl_aviso_calidad)
+        f_sen.setRowVisible(self.lbl_aviso_calidad, False)
         self.lbl_sin_sensor = QLabel()
         self.lbl_sin_sensor.setWordWrap(True)
         self.lbl_sin_sensor.setProperty("rol", "ayuda")
@@ -309,11 +316,17 @@ class PanelFormulario(QWidget):
         self.lbl_info_fechas.setProperty("rol", "ayuda")
         f_r.addRow(self.lbl_info_fechas)
         f_r.setRowVisible(self.lbl_info_fechas, False)
+        self.lbl_aviso_epocas = self._label_aviso()
+        f_r.addRow(self.lbl_aviso_epocas)
+        f_r.setRowVisible(self.lbl_aviso_epocas, False)
         f_r.addRow(self.chk_mascara)
         f_r.addRow(fila_nubes)
         f_r.addRow(self.lbl_conteo)
         f_r.addRow("Composición", self.combo_comp)
         f_r.addRow("Escala", self.spin_escala)
+        self.lbl_aviso_escala = self._label_aviso()
+        f_r.addRow(self.lbl_aviso_escala)
+        f_r.setRowVisible(self.lbl_aviso_escala, False)
         self.lbl_estimacion = QLabel()
         self.lbl_estimacion.setWordWrap(True)
         self.lbl_estimacion.setProperty("rol", "ayuda")
@@ -348,6 +361,7 @@ class PanelFormulario(QWidget):
         self.chk_mascara.clicked.connect(self._on_mascara_clic)
         self.lista_indices.itemChanged.connect(self._on_item_lista)
         self.spin_escala.valueChanged.connect(self._on_escala_editada)
+        self.combo_comp.currentIndexChanged.connect(self._actualizar_avisos_fechas)
         for de in (self.fecha_inicio, self.fecha_fin, self.fecha_inicio_2, self.fecha_fin_2):
             de.dateChanged.connect(self._on_fecha_usuario)
         self.fecha_inicio.dateChanged.connect(self._aplicar_limites_fechas)
@@ -373,6 +387,15 @@ class PanelFormulario(QWidget):
         self._on_producto()
 
         self._on_principal()  # inicializa sensor + params del índice inicial
+
+    @staticmethod
+    def _label_aviso() -> QLabel:
+        """Aviso informativo corto (mismo estilo que `lbl_aviso_sensor`): visible solo cuando aplica."""
+        lbl = QLabel()
+        lbl.setWordWrap(True)
+        lbl.setProperty("rol", "ayuda")
+        lbl.setProperty("nivel", "aviso")
+        return lbl
 
     def _indice_actual(self):
         """`Indice` principal (el primero elegido) o None si no hay selección."""
@@ -745,7 +768,8 @@ class PanelFormulario(QWidget):
         siglas = catalogo.explicar_siglas(ind)
         self.lbl_desc.setText(
             f"{ind.long_name} — {catalogo.etiqueta_dominio(ind.application_domain)}\n"
-            f"Fórmula: {ind.formula}" + (f"\nSiglas: {siglas}" if siglas else ""))
+            f"Fórmula: {ind.formula}" + (f"\nSiglas: {siglas}" if siglas else "")
+            + (f"\n{avisos.nota_indice(ind.short_name)}" if avisos.nota_indice(ind.short_name) else ""))
         self._estados_lista()
         self._cargar_params()
         if previos:
@@ -762,6 +786,8 @@ class PanelFormulario(QWidget):
             self._f_sen.setRowVisible(self.lbl_desc_sensor, False)
             self._dem_id = sen.id
             self._escala_por_defecto(sen.escala_m)
+            self._actualizar_avisos_fechas()
+            self._actualizar_aviso_escala()
             self.cambiado.emit()
             return
         soporta = catalogo.soporta_mascara(sen.collection_id)  # [HALLAZGO-2.4] — recibe el ID string
@@ -787,10 +813,58 @@ class PanelFormulario(QWidget):
         self.lbl_desc_sensor.setText(catalogo.descripcion_sensor(sen))
         self._f_sen.setRowVisible(self.lbl_desc_sensor, True)
         nativa = catalogo.escala_nativa(sen.collection_id)
+        cambio_sensor = self._cid_previo is not None and sen.collection_id != self._cid_previo
+        if cambio_sensor:
+            self._msg_escala_repuesta = ""
         if nativa is not None:
+            # Solo si cambia la resolución nativa (S2 -> Landsat -> MODIS): entre sensores de la misma
+            # resolución (Landsat 8 -> 9) la escala que eligió el usuario sigue valiendo.
+            if (cambio_sensor and self._escala_manual and not self._cargando
+                    and nativa != self._nativa_previa and self.spin_escala.value() != nativa):
+                self._escala_manual = False       # la escala manual era del sensor anterior
+                self._msg_escala_repuesta = avisos.aviso_escala_repuesta(nativa)
             self._escala_por_defecto(nativa)
+        self._cid_previo = sen.collection_id
+        self._nativa_previa = nativa
+        self._actualizar_aviso_escala()
         self._aplicar_limites_fechas()
         self.cambiado.emit()
+
+    def _actualizar_aviso_escala(self) -> None:
+        """Línea bajo la escala: 'repuesta a X m' (tras cambiar de sensor) o 'más fino que el sensor'."""
+        sen = self._sensor_actual()
+        texto = ""
+        if sen is not None:
+            if self._es_elev():
+                texto = avisos.aviso_escala(self.spin_escala.value(), sen.escala_m, "modelo")
+            elif hasattr(sen, "collection_id"):
+                texto = avisos.aviso_escala(self.spin_escala.value(),
+                                            catalogo.escala_nativa(sen.collection_id))
+        texto = self._msg_escala_repuesta or texto
+        self.lbl_aviso_escala.setText(texto)
+        self._form_resto.setRowVisible(self.lbl_aviso_escala, bool(texto))
+
+    def _actualizar_avisos_fechas(self, *_args) -> None:
+        """Avisos vivos que dependen de fechas y composición: épocas distintas (Comparación),
+        falla SLC de Landsat 7 y MODIS sin máscara. Informativos: no bloquean nada."""
+        elev_ = self._es_elev()
+        epocas = ""
+        if not elev_ and self.producto_actual() is Producto.COMPARACION:
+            (a_i, a_f), (b_i, b_f) = self._periodos_iso()
+            if a_i < a_f and b_i < b_f and avisos.epocas_distintas((a_i, a_f), (b_i, b_f)):
+                epocas = avisos.AVISO_EPOCAS
+        self.lbl_aviso_epocas.setText(epocas)
+        self._form_resto.setRowVisible(self.lbl_aviso_epocas, bool(epocas))
+        sen = self._sensor_actual()
+        calidad = []
+        if not elev_ and sen is not None and hasattr(sen, "collection_id"):
+            for t in (avisos.aviso_slc(sen.collection_id, self._periodos_iso(),
+                                       self.combo_comp.currentData()),
+                      avisos.aviso_sin_mascara(sen.collection_id)):
+                if t:
+                    calidad.append(t)
+        self.lbl_aviso_calidad.setText("\n".join(calidad))
+        self._f_sen.setRowVisible(self.lbl_aviso_calidad, bool(calidad))
 
     def _escala_por_defecto(self, valor: int) -> None:
         """Pone la escala nativa de la fuente salvo que el usuario la haya editado."""
@@ -925,6 +999,8 @@ class PanelFormulario(QWidget):
 
     def _on_escala_editada(self) -> None:
         self._escala_manual = True
+        self._msg_escala_repuesta = ""
+        self._actualizar_aviso_escala()
 
     def _mensaje_fechas(self) -> str | None:
         return self._diagnostico_fechas()[0] or self._mensaje_periodos()
@@ -1023,6 +1099,7 @@ class PanelFormulario(QWidget):
         msg = msg or self._mensaje_periodos()
         self.lbl_fechas.setText(msg or "")
         self._form_resto.setRowVisible(self.lbl_fechas, bool(msg))
+        self._actualizar_avisos_fechas()
         if not self._es_elev():
             self._rotular_sensores()
         if self._sugeridos:

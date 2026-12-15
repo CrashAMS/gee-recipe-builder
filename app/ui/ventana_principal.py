@@ -15,7 +15,7 @@ from app.dominio.compilador import dialecto_js, dialecto_python
 from app import recientes
 from app.dominio.errores import ColumnaTablaEnConflicto, DemasiadosPeriodos, RecetaJSONInvalida
 from app.dominio.periodos import periodos
-from app.dominio import catalogo, tabla_poligonos
+from app.dominio import avisos, catalogo, tabla_poligonos
 from app.dominio.catalogo import elevacion
 from app.dominio.receta import Producto, Salida, bandas_comparacion, nombre_bandas
 from app.dominio.receta_json import a_json, desde_json
@@ -827,14 +827,15 @@ class VentanaPrincipal(QMainWindow):
         a `lbl_conteo`, nunca a un diálogo."""
         receta = self.form.receta_actual()
         if (receta is None or not config.hay_project_configurado()
-                or receta.fuente == elevacion.FUENTE_ELEVACION      # un DEM no tiene escenas que contar
-                or receta.producto is Producto.COMPARACION):         # el conteo cubre un solo período
+                or receta.fuente == elevacion.FUENTE_ELEVACION):     # un DEM no tiene escenas que contar
             self._gen_conteo += 1       # invalida cualquier conteo en vuelo
             self.form.lbl_conteo.setText("")
+            tema.marcar(self.form.lbl_conteo, "nivel", "")
             return
         self._gen_conteo += 1
         gen = self._gen_conteo
         self.form.lbl_conteo.setText("Contando escenas…")
+        tema.marcar(self.form.lbl_conteo, "nivel", "")
         self._umbral_conteo = self.form.umbral_nubes()
         worker = WorkerConteo(receta, gen, self._umbral_conteo, interactivo=False)
         worker.senales.terminado.connect(self._on_conteo_ok)
@@ -842,9 +843,15 @@ class VentanaPrincipal(QMainWindow):
         self.pool.start(worker)
 
     def _on_conteo_ok(self, payload) -> None:
-        gen, total, pocas = payload
+        gen, total, pocas, *despues = payload
         if gen != self._gen_conteo:
             return                      # respuesta vieja: ya hay un conteo más reciente
+        if despues:                     # Comparación: un conteo por período; con 0 se resalta (alerta)
+            total2, _pocas2 = despues
+            self.form.lbl_conteo.setText(avisos.texto_conteo_comparacion(total, total2))
+            tema.marcar(self.form.lbl_conteo, "nivel", "alerta" if 0 in (total, total2) else "")
+            return
+        tema.marcar(self.form.lbl_conteo, "nivel", "alerta" if total == 0 else "")
         texto = f"{total} escenas"
         if pocas is not None:
             texto += f", {pocas} con < {self._umbral_conteo} % nubes"

@@ -1,6 +1,7 @@
 # Generado con GEE Recipe Builder.
 # Receta: elevación y derivados de terreno (elevacion, pendiente, orientacion, sombreado),
 # modelo digital Copernicus GLO-30 (30 m). Salida: descarga directa (GeoTIFF).
+# Modelo de superficie: incluye árboles y edificios; en zonas con bosque la pendiente se exagera en los bordes.
 #
 # Antes de correrlo, una sola vez:
 #   pip install earthengine-api

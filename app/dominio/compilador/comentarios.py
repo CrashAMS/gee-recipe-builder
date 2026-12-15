@@ -1,5 +1,6 @@
 """Textos en castellano que hacen que el script se explique solo (encabezado, comentarios por
 bloque, paleta del mapa). Sin sintaxis de dialecto: cada dialecto antepone su prefijo de comentario."""
+from app.dominio.avisos import NOTA_SUPERFICIE
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.catalogo.sensores import descripcion_mascara
 from app.dominio.catalogo.indices import POLARIDAD_INVERTIDA, cargar_catalogo
@@ -84,7 +85,8 @@ def resumen(plan: PlanCompilacion) -> list[str]:
     if terreno:
         dem = _elev.DEMS[terreno.dem]
         return [f"Receta: elevación y derivados de terreno ({', '.join(terreno.derivados)}),",
-                f"modelo digital {dem.rotulo}. Salida: {_destino(plan)}."]
+                f"modelo digital {dem.rotulo}. Salida: {_destino(plan)}.",
+                f"{NOTA_SUPERFICIE}"]
     fechas = plan.paso(TipoPaso.FILTRO_FECHAS)
     indices = plan.paso(TipoPaso.INDICES).nombres
     red = plan.paso(TipoPaso.REDUCTOR)

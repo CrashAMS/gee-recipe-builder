@@ -1,6 +1,7 @@
 """Workers de fondo para no bloquear el hilo Qt — patrón reutilizado por F3b y F4."""
 from __future__ import annotations
 
+import dataclasses
 import threading
 import uuid
 from pathlib import Path
@@ -194,6 +195,13 @@ class WorkerConteo(QRunnable):
             _sesion(self.project_id, self.interactivo)
             sol = solicitud_desde_receta(self.receta)
             total, pocas = ejecutor.contar_imagenes(sol, self.umbral)
+            if getattr(self.receta, "producto", None) is Producto.COMPARACION:
+                # mismo conteo para el período "después": (gen, antes, pocas_antes, después, pocas_después)
+                sol2 = dataclasses.replace(sol, fecha_inicio=self.receta.fecha_inicio_2,
+                                           fecha_fin=self.receta.fecha_fin_2)
+                total2, pocas2 = ejecutor.contar_imagenes(sol2, self.umbral)
+                self.senales.terminado.emit((self.generacion, total, pocas, total2, pocas2))
+                return
             self.senales.terminado.emit((self.generacion, total, pocas))
         except SinSesionSilenciosa:   # automático sin sesión: solo el label, sin OAuth ni diálogo
             self._fallo("sin_sesion", "sin sesión GEE")
