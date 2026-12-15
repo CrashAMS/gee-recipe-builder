@@ -132,6 +132,11 @@ def desde_json(texto: str, *, tolerar_fechas: bool = False) -> RecetaCargada:
     if datos.get("fuente", "espectral") not in ("espectral", "elevacion"):
         raise RecetaJSONInvalida(
             f"'fuente' debe ser 'espectral' o 'elevacion' (se recibió {datos['fuente']!r}).")
+    if (datos.get("fuente") == "elevacion" and datos.get("producto") == "tabla_poligonos"
+            and "sombreado" in (datos.get("indices") or [])):
+        # Receta anterior a F1 de la revisión de dominio: el sombreado ya no entra en una tabla por
+        # polígono; se abre como imagen (donde sí vale) en vez de no poder abrirse.
+        datos = {**datos, "producto": "imagen", "features": None}
     kwargs = {}
     for f in fields(Receta):
         if f.name in datos:

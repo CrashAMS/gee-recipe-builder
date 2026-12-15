@@ -15,7 +15,7 @@ var col = ee.ImageCollection('LANDSAT/LC08/C02/T1_L2')
   .filterBounds(aoi)
   .filterDate('2023-01-01', '2023-12-31');
 // Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve.
-// Saca las nubes, los bordes de nube (nube dilatada), los cirros, las sombras y la nieve (QA_PIXEL, bits 1 a 5). No saca bruma ni aerosoles.
+// Saca las nubes, los bordes de nube (nube dilatada), las sombras y la nieve, y los cirros en Landsat 8 y 9 (QA_PIXEL, bits 1 a 5). No saca bruma ni aerosoles.
 col = col.map(maskLandsatC2);
 // Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
 col = col.map(escalarLandsatC2_T10);

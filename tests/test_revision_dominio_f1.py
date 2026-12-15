@@ -227,3 +227,14 @@ def test_sombreado_no_va_en_tabla_por_polígono():
     with pytest.raises(ValueError, match="sombreado"):
         _elev(["sombreado"])
     _elev(["sombreado"], producto=Producto.IMAGEN, features=None)   # como imagen sí
+
+
+def test_receta_vieja_elevacion_tabla_con_sombreado_se_abre_como_imagen():
+    from app.dominio.receta_json import a_json, desde_json
+    r = _elev(["elevacion"])
+    import json
+    raiz = json.loads(a_json(r, None))
+    raiz["receta"]["indices"] = ["elevacion", "sombreado"]       # como la guardaba la versión anterior
+    cargada = desde_json(json.dumps(raiz))
+    assert cargada.receta.producto is Producto.IMAGEN and cargada.receta.features is None
+    assert cargada.receta.indices == ["elevacion", "sombreado"]

@@ -22,7 +22,7 @@ col = (ee.ImageCollection('LANDSAT/LC08/C02/T1_L2')
        .filter(ee.Filter.lt('CLOUD_COVER', 30)))
 # Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve. Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
 col = col.maskClouds()
-# Qué saca esta máscara: Saca las nubes, los bordes de nube (nube dilatada), los cirros, las sombras y la nieve (QA_PIXEL, bits 1 a 5). No saca bruma ni aerosoles.
+# Qué saca esta máscara: Saca las nubes, los bordes de nube (nube dilatada), las sombras y la nieve, y los cirros en Landsat 8 y 9 (QA_PIXEL, bits 1 a 5). No saca bruma ni aerosoles.
 def mascara_calidad(img):
     qa = img.select('QA_PIXEL')
     return img.updateMask(qa.bitwiseAnd(1 << 1).eq(0).And(qa.bitwiseAnd(1 << 2).eq(0)).And(qa.bitwiseAnd(1 << 3).eq(0)).And(qa.bitwiseAnd(1 << 4).eq(0)).And(qa.bitwiseAnd(1 << 5).eq(0)))

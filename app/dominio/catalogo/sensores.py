@@ -357,8 +357,8 @@ def descripcion_mascara(cid: str) -> str:
         return ("Saca las nubes (probabilidad de nube de 60 % o más), sus sombras y la nieve o el "
                 "hielo (SCL = 11). No saca bruma ni aerosoles.")
     if cid.startswith("LANDSAT/") and "/C02/" in cid:
-        return ("Saca las nubes, los bordes de nube (nube dilatada), los cirros, las sombras y la "
-                "nieve (QA_PIXEL, bits 1 a 5). No saca bruma ni aerosoles.")
+        return ("Saca las nubes, los bordes de nube (nube dilatada), las sombras y la nieve, y los "
+                "cirros en Landsat 8 y 9 (QA_PIXEL, bits 1 a 5). No saca bruma ni aerosoles.")
     if cid.startswith("LANDSAT/"):
         return "Saca las nubes y las sombras (pixel_qa). No saca nieve, bruma ni aerosoles."
     if cid.startswith("MODIS/"):
