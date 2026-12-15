@@ -216,7 +216,8 @@ def construir_imagen_serie(sol: SolicitudEjecucion) -> ee.Image:
     for ini, fin in periodos(sol.fecha_inicio, sol.fecha_fin, sol.periodo):
         sub = col.filterDate(ini, fin)
         comp = ee.Image(ee.Algorithms.If(
-            sub.size().gt(0), _REDUCTORES[sol.reduccion](sub).select(list(sol.indices)), vacia))
+            sub.size().gt(0), _REDUCTORES[sol.reduccion](sub).select(list(sol.indices)), vacia)).toFloat()
+        # toFloat: la banda vacía es entera y GEE no junta tipos distintos en un mismo GeoTIFF
         etiqueta = etiqueta_periodo(ini, sol.periodo)
         for i in sol.indices:
             por_indice[i].append(comp.select(i).rename(f"{i}_{etiqueta}"))

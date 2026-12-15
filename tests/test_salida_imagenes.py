@@ -381,6 +381,10 @@ def test_construir_imagen_serie_una_banda_por_indice_y_periodo(monkeypatch):
         def selfMask(self):
             return self
 
+        def toFloat(self):
+            Fake.float_ok = True
+            return self
+
         def clip(self, aoi):
             return self
 
@@ -423,4 +427,9 @@ def test_construir_imagen_serie_una_banda_por_indice_y_periodo(monkeypatch):
                                       "median", 10, periodo="mensual", imagenes_serie=True)
     ejecutor.construir_imagen(sol)
     assert Fake.bandas == ["NDVI_2023-01", "NDVI_2023-02", "EVI_2023-01", "EVI_2023-02"] == sol.bandas_salida
-    assert Fake.constante == [0, 0]
+    assert Fake.constante == [0, 0] and Fake.float_ok
+
+
+def test_scripts_serie_castean_a_float():
+    r = _receta(**SERIE_MENSUAL, imagenes_serie=True, salida=Salida.DRIVE)
+    assert ".toFloat()" in dialecto_js.compilar(r) and ".toFloat()" in dialecto_python.compilar(r)

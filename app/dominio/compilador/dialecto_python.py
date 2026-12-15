@@ -187,7 +187,7 @@ def _imagenes_serie(s: Serie) -> list[str]:
               "for ind in indices:",
               "    for (ini, fin), etiqueta in zip(periodos, etiquetas):",
               "        sub = col.filterDate(ini, fin)",
-              f"        comp = ee.Image(ee.Algorithms.If(sub.size().gt(0), sub.{reductor(s.reductor)}.select(indices), vacia))",
+              f"        comp = ee.Image(ee.Algorithms.If(sub.size().gt(0), sub.{reductor(s.reductor)}.select(indices), vacia)).toFloat()  # float: la banda vacía es entera y GEE no mezcla tipos en un GeoTIFF",
               "        bandas_periodo.append(comp.select(ind).rename(f'{ind}_{etiqueta}'))",
               "stack = ee.Image.cat(bandas_periodo).clip(aoi)"]
     return lineas + _exportar("stack", s.bandas, s.salida, s.escala_m, s.descripcion, s.archivos)

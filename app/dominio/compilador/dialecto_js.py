@@ -422,7 +422,7 @@ def _imagenes_serie(s: Serie) -> list[str]:
               "indices.forEach(function(ind){",
               "  periodos.forEach(function(p, k){",
               "    var sub = col.filterDate(p[0], p[1]);",
-              f"    var comp = ee.Image(ee.Algorithms.If(sub.size().gt(0), sub.{reductor(s.reductor)}.select(indices), vacia));",
+              f"    var comp = ee.Image(ee.Algorithms.If(sub.size().gt(0), sub.{reductor(s.reductor)}.select(indices), vacia)).toFloat();  // float: la banda vacía es entera y GEE no mezcla tipos en un GeoTIFF",
               "    bandasPeriodo.push(comp.select(ind).rename(ind + '_' + etiquetas[k]));",
               "  });",
               "});",
