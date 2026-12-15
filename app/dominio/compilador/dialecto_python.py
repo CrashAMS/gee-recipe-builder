@@ -91,24 +91,46 @@ def _ver_mapa(banda: str) -> list[str]:
     return [_VER_MAPA[0], _VER_MAPA[1].format(capa=f"img.select({banda!r})", nombre=banda)]
 
 
+def _exportar(imagen: str, bandas: tuple[str, ...], tipo: DestinoSalida, escala: int, descripcion: str,
+              archivos: str) -> list[str]:
+    """Descarga directa o export a Drive de `imagen` (con `bandas`). Un archivo multibanda (stack) o,
+    con `archivos="separados"`, un bucle con un link / un export por banda. Preview: sin líneas."""
+    sep = archivos == "separados" and len(bandas) > 1
+    todo = imagen if imagen == "stack" else _banda(bandas)
+    if tipo is DestinoSalida.DESCARGA and not sep:
+        return ["# Salida: link de descarga directa (GeoTIFF, hasta ~32 MB); pegalo en el navegador.",
+                f"url = {todo}.getDownloadURL("
+                f"{{'scale': {escala}, 'region': aoi, 'format': 'GEO_TIFF'}})",
+                "print(url)"]
+    if tipo is DestinoSalida.DESCARGA:
+        return ["# Salida: un link de descarga por banda (un GeoTIFF por banda, cada uno hasta ~32 MB).",
+                f"for b in {list(bandas)!r}:",
+                f"    print(b, {imagen}.select(b).getDownloadURL("
+                f"{{'scale': {escala}, 'region': aoi, 'format': 'GEO_TIFF'}}))"]
+    if tipo is DestinoSalida.DRIVE and not sep:
+        return ["# Salida: exportación a Google Drive; el avance se ve en https://code.earthengine.google.com (Tasks).",
+                f"task = ee.batch.Export.image.toDrive("
+                f"image={todo}, region=aoi, scale={escala}, description={descripcion!r})",
+                "task.start()"]
+    if tipo is DestinoSalida.DRIVE:
+        return ["# Salida: una exportación a Google Drive por banda (un GeoTIFF por banda); el avance se ve en",
+                "# https://code.earthengine.google.com (Tasks).",
+                f"for b in {list(bandas)!r}:",
+                f"    task = ee.batch.Export.image.toDrive("
+                f"image={imagen}.select(b), region=aoi, scale={escala}, description={descripcion!r} + '_' + b)",
+                "    task.start()"]
+    return []
+
+
 def _cola_salida(plan: PlanCompilacion) -> list[str]:
     s = plan.paso(TipoPaso.SALIDA)
-    banda = _banda(s.bandas)
     dif = plan.paso(TipoPaso.DIFERENCIA)
     primera = f"d{dif.indices[0]}" if dif else s.bandas[0]    # comparación: se muestra la diferencia
     ver = _ver_mapa(primera)
-    if s.tipo is DestinoSalida.DESCARGA:
-        return ["# Salida: link de descarga directa (GeoTIFF, hasta ~32 MB); pegalo en el navegador.",
-                f"url = {banda}.getDownloadURL("
-                f"{{'scale': {s.escala_m}, 'region': aoi, 'format': 'GEO_TIFF'}})",
-                "print(url)", ""] + ver
-    if s.tipo is DestinoSalida.DRIVE:
-        return ["# Salida: exportación a Google Drive; el avance se ve en https://code.earthengine.google.com (Tasks).",
-                f"task = ee.batch.Export.image.toDrive("
-                f"image={banda}, region=aoi, scale={s.escala_m}, description={s.descripcion!r})",
-                "task.start()", ""] + ver
-    # Preview muestra solo el primer índice (F7 decide qué banda previsualizar).
-    return [f"# Salida: vista previa. {_banda((primera,))}.getMapId(vis_params) -> tile URL", ""] + ver
+    if s.tipo is DestinoSalida.PREVIEW:
+        # Preview muestra solo el primer índice (F7 decide qué banda previsualizar).
+        return [f"# Salida: vista previa. {_banda((primera,))}.getMapId(vis_params) -> tile URL", ""] + ver
+    return _exportar("img", s.bandas, s.tipo, s.escala_m, s.descripcion, s.archivos) + [""] + ver
 
 
 def _serie(s: Serie) -> list[str]:
@@ -147,7 +169,28 @@ def _serie(s: Serie) -> list[str]:
         "serie = ee.FeatureCollection([fila(ini, fin) for ini, fin in periodos])",
         "print(serie.getInfo())",
     ]
+    if s.bandas:
+        lineas += _imagenes_serie(s)
     return lineas
+
+
+def _imagenes_serie(s: Serie) -> list[str]:
+    """Serie con imágenes: la composición de cada período, una banda por índice y período
+    (`<INDICE>_<etiqueta>`) en un solo stack, y su salida (descarga / Drive; stack o una por banda)."""
+    lineas = ["",
+              "# Imágenes de cada período: una banda por índice y período (nombre <INDICE>_<etiqueta>), todas en un",
+              "# solo stack. Un período sin imágenes queda con la banda enmascarada.",
+              f"etiquetas = {list(s.etiquetas)!r}",
+              f"indices = {list(s.indices)!r}",
+              f"vacia = ee.Image.constant({[0] * len(s.indices)}).rename(indices).selfMask()",
+              "bandas_periodo = []",
+              "for ind in indices:",
+              "    for (ini, fin), etiqueta in zip(periodos, etiquetas):",
+              "        sub = col.filterDate(ini, fin)",
+              f"        comp = ee.Image(ee.Algorithms.If(sub.size().gt(0), sub.{reductor(s.reductor)}.select(indices), vacia))",
+              "        bandas_periodo.append(comp.select(ind).rename(f'{ind}_{etiqueta}'))",
+              "stack = ee.Image.cat(bandas_periodo).clip(aoi)"]
+    return lineas + _exportar("stack", s.bandas, s.salida, s.escala_m, s.descripcion, s.archivos)
 
 
 def _tabla(t: Tabla) -> list[str]:

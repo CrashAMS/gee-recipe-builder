@@ -48,6 +48,9 @@ def solicitud_desde_receta(receta: Receta) -> "ejecutor.SolicitudEjecucion":
         fuente=receta.fuente,
         fecha_inicio_2=receta.fecha_inicio_2,      # solo con producto comparación (None en el resto)
         fecha_fin_2=receta.fecha_fin_2,
+        periodo=receta.periodo,
+        imagenes_serie=receta.imagenes_serie,
+        archivos=receta.archivos,
     )
 
 
@@ -132,7 +135,10 @@ class WorkerPreview(QRunnable):
             from app.mapa.preview import VIS_PARAMS_DEFAULT, es_banda_diferencia, url_tiles_para
 
             _sesion(self.project_id, self.interactivo)
+            # el preview es de UNA banda de índice: nunca la imagen apilada por período de la serie
             sol = solicitud_desde_receta(self.receta)
+            if getattr(sol, "imagenes_serie", False):
+                sol = dataclasses.replace(sol, imagenes_serie=False)
             imagen = ejecutor.construir_imagen(sol)
             comparar = self.receta.producto is Producto.COMPARACION
             validas = bandas_comparacion(self.receta.indices) if comparar else self.receta.indices
