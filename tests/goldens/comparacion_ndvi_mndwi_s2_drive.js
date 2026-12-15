@@ -37,6 +37,9 @@ var base = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
 // Arma la imagen de un período (fechas, nubes, máscara, escala, índices y composición). Se usa dos veces: antes y después.
 function armarPeriodo(inicio, fin) {
   var col = base.filterDate(inicio, fin);  // Para otro período, cambiá las fechas de las dos llamadas de más abajo.
+  var n = col.size();
+  print('Imágenes en', inicio, '→', fin, n);
+  n.evaluate(function(v){ if (v === 0) { print('ERROR: no hay imágenes entre ' + inicio + ' y ' + fin + '. Ampliá las fechas, la zona o el umbral de nubes.'); } });
   // Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve.
   // Saca las nubes (probabilidad de nube de 60 % o más), sus sombras y la nieve o el hielo (SCL = 11). No saca bruma ni aerosoles.
   col = maskS2clouds(col);

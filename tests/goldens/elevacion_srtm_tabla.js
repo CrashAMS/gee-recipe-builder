@@ -38,7 +38,7 @@ tabla = img.select('pendiente').reduceRegions({
 });
 tabla = tabla.select(['lote', 'ha', 'elevacion_mean', 'elevacion_min', 'elevacion_max', 'elevacion_std', 'elevacion_n', 'pendiente_mean', 'pendiente_min', 'pendiente_max', 'pendiente_std', 'pendiente_n'], null, false);
 // Muestra el resultado en el mapa. Para ver otra capa, cambiá el nombre de la banda;
-// min y max fijan el rango de colores.
+// min y max fijan el rango de colores (son colores, no umbrales de severidad).
 Map.centerObject(aoi);
 Map.addLayer(img.select('elevacion'), {min: 0, max: 3000, palette: ['2E7D32', '8BC34A', 'F2E08A', 'C8A15A', '8D6E4B', '6D4C41', 'FFFFFF']}, 'elevacion');
 // Salida: la tabla se imprime en la consola del Code Editor.

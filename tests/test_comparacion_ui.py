@@ -204,14 +204,17 @@ def test_worker_preview_acepta_bandas_de_comparacion(ventana, monkeypatch):
     monkeypatch.setattr(ejecutor, "construir_imagen", lambda sol: _Img())
     monkeypatch.setattr(preview, "url_tiles_para",
                         lambda img, vis, auto_stretch=True, simetrico=False:
-                        visto.update(vis=vis, sim=simetrico) or preview.PreviewResultado("u", vis, True))
+                        visto.update(vis=vis, sim=simetrico, stretch=auto_stretch)
+                        or preview.PreviewResultado("u", vis, auto_stretch))
     errores, ok = [], []
     w = workers.WorkerPreview(receta, banda="dNBR", paleta=preview.PALETAS["diferencia (quemado)"])
     w.senales.error.connect(lambda *a: errores.append(a))
     w.senales.terminado.connect(ok.append)
     w.run()
-    assert not errores and ok and visto["banda"] == "dNBR" and visto["sim"] is True
-    assert (visto["vis"]["min"], visto["vis"]["max"]) == (-1.0, 1.0)
+    assert not errores and ok and visto["banda"] == "dNBR"
+    assert visto["stretch"] is False and visto["sim"] is False     # dX: rango fijo, sin percentiles
+    assert (visto["vis"]["min"], visto["vis"]["max"]) == (-0.5, 0.9)
+    assert ok[0].nota.startswith("Rango fijo")
     w = workers.WorkerPreview(receta, banda="NBR")        # sin sufijo: no es banda de comparación
     w.senales.error.connect(lambda *a: errores.append(a))
     w.run()

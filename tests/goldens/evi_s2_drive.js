@@ -47,7 +47,7 @@ col = col.map(function(img){
 // Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 var img = col.median().clip(aoi);
 // Muestra el resultado en el mapa. Para ver otro índice, cambiá el nombre de la banda;
-// min y max fijan el rango de colores.
+// min y max fijan el rango de colores (son colores, no umbrales de severidad).
 Map.centerObject(aoi);
 Map.addLayer(img.select('EVI'), {min: 0, max: 1, palette: ['FFFFFF', 'CE7E45', 'FCD163', '66A000', '207401', '056201', '011301']}, 'EVI');
 // Salida: crea una tarea de exportación a Google Drive. Después de Run, andá a la

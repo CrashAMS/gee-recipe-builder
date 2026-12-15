@@ -61,7 +61,7 @@ tabla = img.select('NDVI').reduceRegions({
 });
 tabla = tabla.select(['lote', 'ha', 'NDVI_mean', 'NDVI_min', 'NDVI_max', 'NDVI_std', 'NDVI_n'], null, false);
 // Muestra el resultado en el mapa. Para ver otro índice, cambiá el nombre de la banda;
-// min y max fijan el rango de colores.
+// min y max fijan el rango de colores (son colores, no umbrales de severidad).
 Map.centerObject(aoi);
 Map.addLayer(img.select('NDVI'), {min: 0, max: 1, palette: ['FFFFFF', 'CE7E45', 'FCD163', '66A000', '207401', '056201', '011301']}, 'NDVI');
 // Salida: la tabla se imprime en la consola del Code Editor.

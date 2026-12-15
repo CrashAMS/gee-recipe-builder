@@ -64,6 +64,7 @@ class PreviewResultado:
     url: str
     vis: dict
     estirado: bool
+    nota: str = ""      # nota de leyenda propia (p. ej. dX con rango fijo del dominio); "" = la decide la UI
 
 
 def etiqueta_paleta(nombre: str) -> str:

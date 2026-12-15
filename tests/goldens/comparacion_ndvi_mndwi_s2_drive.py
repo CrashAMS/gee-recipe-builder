@@ -21,6 +21,10 @@ base = (ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
 # Arma la imagen de un período (fechas, nubes, máscara, escala, índices y composición). Se usa dos veces: antes y después.
 def armar_periodo(inicio, fin):
     col = base.filterDate(inicio, fin)  # para otro período, cambiá las fechas de las dos llamadas de más abajo
+    n = col.size().getInfo()
+    print('Imágenes entre', inicio, 'y', fin, ':', n)
+    if n == 0:
+        raise ValueError(f'No hay imágenes entre {inicio} y {fin}: ampliá las fechas, la zona o el umbral de nubes.')
     # Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve. Convierte los valores crudos del sensor a reflectancia (o temperatura) real.
     col = col.maskClouds()
     # Qué saca esta máscara: Saca las nubes (probabilidad de nube de 60 % o más), sus sombras y la nieve o el hielo (SCL = 11). No saca bruma ni aerosoles.

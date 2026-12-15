@@ -263,8 +263,10 @@ def test_serie_periodos_literales_iguales_al_generador(kw):
 @pytest.mark.parametrize("dialecto", [dialecto_js, dialecto_python], ids=["js", "py"])
 def test_serie_reemplaza_reductor_clip_y_salida(dialecto):
     s = dialecto.compilar(_receta(**SERIE_MENSUAL))
-    assert ".clip(aoi)" not in s and "getDownloadURL" not in s and "Export." not in s
-    assert "NDVI_mean" in s and "n_imagenes" in s and "periodo_inicio" in s
+    import re
+    assert not re.search(r"\(\)\.clip\(aoi\)", s) and "getDownloadURL" not in s and "Export." not in s
+    assert "NDVI_mean" in s and "n_escenas" in s and "periodo_inicio" in s
+    assert "n_imagenes" not in s and "pct_zona_con_dato" in s and "ee.Reducer.count()" in s
 
 
 def test_serie_prefijo_identico_al_de_imagen():

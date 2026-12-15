@@ -113,7 +113,7 @@ def _cola_salida(plan: PlanCompilacion) -> list[str]:
 
 def _serie(s: Serie) -> list[str]:
     """Serie temporal (F8): períodos literales del generador -> FeatureCollection con las
-    columnas del CSV de la app (`periodo_inicio`, `periodo_fin`, `<indice>_mean`, `n_imagenes`)."""
+    columnas del CSV de la app (`periodo_inicio`, `periodo_fin`, `<indice>_mean`, `n_escenas`, `pct_zona_con_dato`)."""
     lineas = [f"# {_c.BLOQUES['serie']}", "periodos = ["] + [f"    ({ini!r}, {fin!r})," for ini, fin in s.periodos] + ["]", ""]
     bandas = list(s.indices)
     lineas += [
@@ -121,16 +121,26 @@ def _serie(s: Serie) -> list[str]:
         "def fila(ini, fin):",
         "    sub = col.filterDate(ini, fin)",
         "    n = sub.size()",
-        f"    medias = ee.Dictionary(ee.Algorithms.If(n.gt(0), sub.{reductor(s.reductor)}"
-        f".select({bandas!r}).reduceRegion(",
-        f"        reducer=ee.Reducer.mean(), geometry=aoi, scale={s.escala_m}, maxPixels=1e9), {{}}))",
+        f"    comp = sub.{reductor(s.reductor)}.select({bandas!r})",
+        f"    kw = dict(geometry=aoi, scale={s.escala_m}, maxPixels=1e9)",
+        f"    # {_c.COMENTARIO_COBERTURA}",
+        "    datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({",
+        "        'medias': comp.reduceRegion(reducer=ee.Reducer.mean(), **kw),",
+        f"        'validos': comp.select({s.indices[0]!r}).reduceRegion(reducer=ee.Reducer.count(), **kw),",
+        "        'total': ee.Image.constant(1).clip(aoi).reduceRegion(reducer=ee.Reducer.count(), **kw),",
+        "    }), {}))",
+        "    medias = ee.Dictionary(datos.get('medias', {}))",
+        f"    validos = ee.Number(ee.Dictionary(datos.get('validos', {{}})).get({s.indices[0]!r}, 0))",
+        "    total = ee.Number(ee.Dictionary(datos.get('total', {})).get('constant', 0))",
         "    props = {'periodo_inicio': ini, 'periodo_fin': fin}",
     ]
     for i in s.indices:
         lineas.append(f"    props[{i + '_mean'!r}] = ee.Algorithms.If("
                       f"medias.contains({i!r}), medias.get({i!r}), None)")
     lineas += [
-        "    props['n_imagenes'] = n",
+        "    props['n_escenas'] = n   # escenas que tocan la zona, antes de la máscara de nubes",
+        "    props['pct_zona_con_dato'] = ee.Algorithms.If(total.gt(0), "
+        "validos.divide(total).multiply(1000).round().divide(10), None)",
         "    return ee.Feature(None, props)",
         "",
         "",
@@ -222,6 +232,11 @@ def _segmentos_comparacion(plan: PlanCompilacion) -> list[Segmento]:
               "    col = base.filterDate(inicio, fin)  # para otro período, cambiá las fechas de las dos llamadas de más abajo"]
     if nubes:
         filtro.append(f"    col = col.filter(ee.Filter.lt({nubes.propiedad!r}, {nubes.umbral}))  # {_c.BLOQUES['nubes']}")
+    filtro += ["    n = col.size().getInfo()",
+               "    print('Imágenes entre', inicio, 'y', fin, ':', n)",
+               "    if n == 0:",
+               "        raise ValueError(f'No hay imágenes entre {inicio} y {fin}: ampliá las fechas, la zona "
+               "o el umbral de nubes.')"]
     segs.append(((TipoPaso.FILTRO_FECHAS,) + ((TipoPaso.FILTRO_NUBES,) if nubes else ()), filtro))
     tipos_me = ((TipoPaso.MASCARA,) if mascara else ()) + (TipoPaso.ESCALA,)
     segs.append((tipos_me, _mascara_y_escala(plan, "    ")))

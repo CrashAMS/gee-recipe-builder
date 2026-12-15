@@ -18,7 +18,7 @@ var terreno = ee.Terrain.products(dem)
 terreno = terreno.addBands(terreno.select('orientacion').updateMask(terreno.select('pendiente').gte(2)), null, true);
 var img = terreno.select(['elevacion', 'pendiente', 'orientacion', 'sombreado']).clip(aoi);
 // Muestra el resultado en el mapa. Para ver otra capa, cambiá el nombre de la banda;
-// min y max fijan el rango de colores.
+// min y max fijan el rango de colores (son colores, no umbrales de severidad).
 Map.centerObject(aoi);
 Map.addLayer(img.select('elevacion'), {min: 0, max: 3000, palette: ['2E7D32', '8BC34A', 'F2E08A', 'C8A15A', '8D6E4B', '6D4C41', 'FFFFFF']}, 'elevacion');
 // Salida: link de descarga directa (GeoTIFF, hasta ~32 MB). Aparece en la consola; para

@@ -37,6 +37,9 @@ var base = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
 // Arma la imagen de un período (fechas, nubes, máscara, escala, índices y composición). Se usa dos veces: antes y después.
 function armarPeriodo(inicio, fin) {
   var col = base.filterDate(inicio, fin);  // Para otro período, cambiá las fechas de las dos llamadas de más abajo.
+  var n = col.size();
+  print('Imágenes en', inicio, '→', fin, n);
+  n.evaluate(function(v){ if (v === 0) { print('ERROR: no hay imágenes entre ' + inicio + ' y ' + fin + '. Ampliá las fechas, la zona o el umbral de nubes.'); } });
   // Máscara de nubes y sombras: deja sin dato los píxeles que el sensor marca como nube, sombra o (según el sensor) nieve.
   // Saca las nubes (probabilidad de nube de 60 % o más), sus sombras y la nieve o el hielo (SCL = 11). No saca bruma ni aerosoles.
   col = maskS2clouds(col);
@@ -62,10 +65,13 @@ var img = ee.Image.cat([
 ]);
 // Muestra la diferencia del primer índice: blanco = sin cambio. Las capas de antes y después
 // quedan apagadas; encendelas desde Layers para compararlas. Para ver otro índice, cambiá el nombre de la banda.
+// dNBR = NBR antes - NBR después, con rango fijo -0,5 a 0,9 (no se ajusta a tu zona).
+// Clases USGS/FIREMON (Key y Benson, 2006): < −0,25 rebrote alto · −0,25 a −0,10 rebrote bajo · −0,10 a 0,10 sin quemar · 0,10 a 0,27 severidad baja · 0,27 a 0,44 moderada-baja · 0,44 a 0,66 moderada-alta · > 0,66 alta.
+// Las tablas publicadas suelen usar dNBR×1000; calibrado en bosques de EE. UU., validá con campo.
 Map.centerObject(aoi);
 Map.addLayer(antes.select('NBR'), {min: -0.5, max: 1, palette: ['3B0F0A', '8C2D04', 'D98C3F', 'F6E7A0', 'A6D96A', '41AB5D', '006D2C']}, 'NBR antes', false);
 Map.addLayer(despues.select('NBR'), {min: -0.5, max: 1, palette: ['3B0F0A', '8C2D04', 'D98C3F', 'F6E7A0', 'A6D96A', '41AB5D', '006D2C']}, 'NBR después', false);
-Map.addLayer(img.select('dNBR'), {min: -1, max: 1, palette: ['1A9850', 'F7F7F7', '8C2D04']}, 'dNBR');
+Map.addLayer(img.select('dNBR'), {min: -0.5, max: 0.9, palette: ['1A9850', '46AB71', '72BE93', '9FD1B4', 'CBE4D6', 'F7F7F7', 'EBE1DC', 'DFCAC1', 'D3B4A6', 'C79D8B', 'BC8770', 'B07055', 'A45A3A', '98431F', '8C2D04']}, 'dNBR');
 // Salida: link de descarga directa (GeoTIFF, hasta ~32 MB). Aparece en la consola; para
 // una zona más grande usá la salida a Drive o subí la escala (más metros por píxel).
 var url = img.select(['NBR_antes', 'NBR_despues', 'dNBR']).getDownloadURL({scale: 10, region: aoi, format: 'GEO_TIFF'});

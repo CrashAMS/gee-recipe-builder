@@ -147,11 +147,21 @@ class WorkerPreview(QRunnable):
                 base = dict(VIS_PARAMS_DEFAULT)
                 if self.paleta:
                     base["palette"] = list(self.paleta)
-                if dif:    # rango fijo simétrico (vis_diferencia): respaldo si el stretch simétrico falla
+                if dif:
+                    # dX: rango fijo del dominio, SIN percentiles (el ruido sin cambio no debe verse
+                    # como cambio fuerte). dNBR: asimétrico, con la paleta de blanco en 0.
+                    from dataclasses import replace
+                    from app.dominio.avisos import NOTA_DNBR
                     from app.dominio.compilador.comentarios import vis_diferencia
-                    base["min"], base["max"], _ = vis_diferencia(banda[1:])
-                extra = {"simetrico": True} if dif else {}
-                resultado = url_tiles_para(imagen, base, auto_stretch=True, **extra)
+                    from app.mapa.preview import PALETAS
+                    base["min"], base["max"], pal_dom = vis_diferencia(banda[1:])
+                    if banda == "dNBR" and (not self.paleta or list(self.paleta) == PALETAS["diferencia (quemado)"]):
+                        base["palette"] = pal_dom
+                    nota = NOTA_DNBR if banda == "dNBR" else (
+                        f"rango fijo ±{base['max']:g}: los colores no se ajustan a tu zona")
+                    resultado = replace(url_tiles_para(imagen, base, auto_stretch=False), nota=nota)
+                else:
+                    resultado = url_tiles_para(imagen, base, auto_stretch=True)
             self.senales.terminado.emit(resultado)
         except SinSesionSilenciosa:
             pass   # disparo automático sin sesión: en silencio, sin OAuth ni diálogo
@@ -464,8 +474,8 @@ class WorkerSerieTemporal(QRunnable):
                 if self._cancelar.is_set():
                     self.senales.cancelado.emit(list(filas))
                     return
-                n, medias = ejecutor.serie_periodo(col, sol, ini, fin)
-                fila = FilaSerie(ini, fin, n, medias)
+                n, medias, pct = ejecutor.serie_periodo(col, sol, ini, fin)
+                fila = FilaSerie(ini, fin, n, medias, pct)
                 filas.append(fila)
                 self.senales.progreso.emit(i, total, fila)
             self.senales.terminado.emit(list(filas))
