@@ -98,3 +98,16 @@ def test_serie_con_demasiados_periodos_avisa_y_sugiere(form):
     assert f.lbl_fechas.text() == msg
     f.combo_periodo.setCurrentIndex(f.combo_periodo.findData("anual"))
     assert f.motivo_bloqueo() is None
+
+
+def test_cambiar_anio_en_calendario_cambia_la_fecha(form):
+    from PySide6.QtCore import QDate
+    de = form.fecha_inicio
+    de.setDate(QDate(2025, 12, 15))
+    de.calendarWidget().setCurrentPage(2014, 12)     # el usuario escribe 2014 en el año
+    assert de.date() == QDate(2014, 12, 15)
+    de.calendarWidget().setCurrentPage(2015, 2)      # febrero: el día se ajusta al mes
+    assert de.date() == QDate(2015, 2, 15)
+    de.setDate(QDate(2024, 1, 31))
+    de.calendarWidget().setCurrentPage(2023, 2)
+    assert de.date() == QDate(2023, 2, 28)
