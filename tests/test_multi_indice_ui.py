@@ -134,21 +134,22 @@ def test_filtrar_buscador_no_pierde_la_seleccion(ventana):
     assert _item(f, "EVI").checkState() == Qt.CheckState.Checked
 
 
-def test_item_sin_sensor_en_comun_queda_deshabilitado(ventana):
+def test_item_sin_sensor_en_comun_sigue_habilitado(ventana):
     f = ventana.form
     _principal(f, "ARI")                                 # ARI y DBI no comparten sensor
     it = _item(f, "DBI")
-    assert not (it.flags() & Qt.ItemFlag.ItemIsEnabled)
-    assert "sin sensor en común" in it.toolTip()
-    _tildar(f, "DBI")                                    # aunque se fuerce el tilde, no se suma
-    assert f.indices_seleccionados() == ["ARI"]
+    assert it.flags() & Qt.ItemFlag.ItemIsEnabled
+    assert "sin sensor en común" not in it.toolTip()
+    _tildar(f, "DBI")                                    # se puede tildar: el sensor avisa
+    assert f.indices_seleccionados() == ["ARI", "DBI"]
 
 
 def test_sensores_son_la_interseccion(ventana):
     f = ventana.form
     _principal(f, "NDVI")
     _tildar(f, "EVI")
-    ids = [f.combo_sensor.itemData(i).collection_id for i in range(f.combo_sensor.count())]
+    ids = [f.combo_sensor.itemData(i).collection_id for i in range(f.combo_sensor.count())
+           if f.combo_sensor.model().item(i).isEnabled()]
     assert ids == [s.collection_id for s in catalogo.sensores_ofrecidos(["NDVI", "EVI"])]
     assert "MODIS/006/MOD09GQ" in [s.collection_id for s in catalogo.sensores_para("NDVI")]
     assert "MODIS/006/MOD09GQ" not in ids
@@ -284,3 +285,57 @@ def test_fin_con_seleccion_vacia_y_retildar_restaura_texto(ventana):
     _tildar(f, "NDWI")
     assert ventana.btn_ejecutar.isEnabled()
     assert ventana.btn_ejecutar.text() == ventana._texto_ejecutar()
+
+
+# ---- compatibilidad de sensores (sensor-compatibilidad F1) ----
+def _items_combo(f):
+    return [(f.combo_sensor.itemText(i), f.combo_sensor.model().item(i).isEnabled())
+            for i in range(f.combo_sensor.count())]
+
+
+def test_sin_sensor_comun_muestra_mensaje_y_boton(ventana):
+    f = ventana.form
+    _principal(f, "NDREI")                               # solo Sentinel-2 (red edge)
+    _tildar(f, "DBI")                                    # térmico: solo Landsat
+    assert f.indices_seleccionados() == ["NDREI", "DBI"]
+    assert f._sensor_actual() is None
+    assert f.motivo_bloqueo() == "Ningún sensor tiene todos los índices elegidos"
+    assert f.receta_actual() is None
+    assert not f.lbl_sin_sensor.isHidden()
+    assert "Ningún sensor tiene todos tus índices" in f.lbl_sin_sensor.text()
+    assert "Sacando DBI" in f.lbl_sin_sensor.text()
+    assert f.btn_sacar_indices.text() == "Sacar DBI"
+    assert not f.btn_sacar_indices.isHidden()
+    items = _items_combo(f)
+    assert items and not any(hab for _, hab in items)
+    assert any("· sin DBI" in t for t, _ in items)
+    assert any("· sin NDREI" in t for t, _ in items)
+
+
+def test_boton_sacar_deja_un_sensor_valido(ventana):
+    f = ventana.form
+    _principal(f, "NDREI")
+    _tildar(f, "DBI")
+    f.btn_sacar_indices.click()
+    assert f.indices_seleccionados() == ["NDREI"]
+    assert f._sensor_actual() is not None
+    assert f.motivo_bloqueo() is None
+    assert f.lbl_sin_sensor.isHidden() and f.btn_sacar_indices.isHidden()
+    assert f.receta_actual() is not None
+
+
+def test_sensor_incompleto_deshabilitado_y_completo_habilitado(ventana):
+    f = ventana.form
+    _principal(f, "NDVI")
+    _tildar(f, "NDREI")                                  # NDVI va en muchos, NDREI solo en S2
+    habilitados = [t for t, hab in _items_combo(f) if hab]
+    assert habilitados and all(" · sin " not in t for t in habilitados)
+    assert any(not hab and "· sin NDREI" in t for t, hab in _items_combo(f))
+    assert f._sensor_actual() is not None and f.motivo_bloqueo() is None
+
+
+def test_lista_de_indices_no_se_grisa(ventana):
+    f = ventana.form
+    _principal(f, "NDREI")
+    assert all(f.lista_indices.item(i).flags() & Qt.ItemFlag.ItemIsEnabled
+               for i in range(f.lista_indices.count()))

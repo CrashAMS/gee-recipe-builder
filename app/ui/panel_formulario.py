@@ -47,7 +47,7 @@ _DESC_ELEVACION = ("Pendiente, orientación y sombreado se calculan en Earth Eng
                    "modelo de elevación elegido. Fechas, máscara de nubes y composición no aplican.")
 _ROL_TEXTO_BASE = Qt.ItemDataRole.UserRole + 1   # texto del ítem sin el sufijo de "no disponible"
 _ROL_TIP_ESTANDAR = Qt.ItemDataRole.UserRole + 2    # "De uso frecuente" si el índice va con ★
-_SUFIJO_GRIS = " — no disponible con la selección"
+_ROL_FALTAN = Qt.ItemDataRole.UserRole + 3          # índices elegidos que el sensor del combo no calcula
 _ANCHO_ETIQUETAS = 104   # px; entra "Después: hasta" (Comparación) con la fuente del tema
 
 
@@ -105,7 +105,6 @@ class PanelFormulario(QWidget):
         self._indice_recien_tildado: str | None = None   # contexto del aviso de cambio de sensor
         self._sel: list[str] = []            # índices elegidos en orden de tildado; [0] = principal
         self._filtrados: list = []           # resultado vigente de catalogo.buscar (contenido de la lista)
-        self._cache_sensores: dict[str, frozenset[str]] = {}
         self._features_aoi: dict | None = None   # FeatureCollection del AOI-archivo (solo se relee al cambiar el AOI)
         # PERF-2: geometría disuelta del AOI-archivo cacheada por (tipo, ruta) → (geometría | error).
         # Se invalida al cambiar el AOI; receta_actual() deja de leer disco en cada llamada.
@@ -185,6 +184,7 @@ class PanelFormulario(QWidget):
         self._lbl_titulo_sensor = caja_sensor.findChild(QLabel, "pasoTitulo")
         f_sen = _form_layout(cuerpo)
         self.combo_sensor = QComboBox()
+        self.combo_sensor.setPlaceholderText("Ningún sensor sirve para todos tus índices")
         f_sen.addRow("Sensor", self.combo_sensor)
         self.lbl_desc_sensor = QLabel()
         self.lbl_desc_sensor.setWordWrap(True)
@@ -196,6 +196,18 @@ class PanelFormulario(QWidget):
         self.lbl_aviso_sensor.setProperty("nivel", "aviso")
         f_sen.addRow(self.lbl_aviso_sensor)
         f_sen.setRowVisible(self.lbl_aviso_sensor, False)
+        self.lbl_sin_sensor = QLabel()
+        self.lbl_sin_sensor.setWordWrap(True)
+        self.lbl_sin_sensor.setProperty("rol", "ayuda")
+        self.lbl_sin_sensor.setProperty("nivel", "alerta")
+        f_sen.addRow(self.lbl_sin_sensor)
+        f_sen.setRowVisible(self.lbl_sin_sensor, False)
+        self.btn_sacar_indices = QPushButton()
+        self.btn_sacar_indices.clicked.connect(self._sacar_indices_sugeridos)
+        f_sen.addRow(self.btn_sacar_indices)
+        f_sen.setRowVisible(self.btn_sacar_indices, False)
+        self._sacar = []
+        self._sin_sensor_comun = False
         self._f_sen = f_sen
         raiz.addWidget(caja_sensor)
 
@@ -377,14 +389,6 @@ class PanelFormulario(QWidget):
         """Índices elegidos en orden de tildado; [0] = principal. Vacío si no hay ninguno."""
         return list(self._sel)
 
-    def _ids_sensores(self, short_name: str) -> frozenset[str]:
-        if short_name not in self._cache_sensores:
-            self._cache_sensores[short_name] = frozenset(catalogo.sensores_de_indice(short_name))
-        return self._cache_sensores[short_name]
-
-    def _hay_sensor_comun(self, indices: list[str]) -> bool:
-        return bool(frozenset.intersection(*(self._ids_sensores(i) for i in indices)))
-
     def _poblar_lista(self) -> None:
         """Reconstruye los ítems de `lista_indices` desde `_filtrados` (sin señales)."""
         self.lista_indices.blockSignals(True)
@@ -416,21 +420,14 @@ class PanelFormulario(QWidget):
                 marcado = sn in sel
                 it.setCheckState(Qt.CheckState.Checked if marcado else Qt.CheckState.Unchecked)
                 flags = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable
-                if self._es_elev() or marcado or not sel or self._hay_sensor_comun([*sel, sn]):
-                    it.setFlags(flags | Qt.ItemFlag.ItemIsEnabled)
-                    base = it.data(_ROL_TEXTO_BASE)
-                    if base:
-                        it.setText(base)
-                    tip = "Principal: define sensor y parámetros" \
-                        if sel and sn == sel[0] and not self._es_elev() else ""
-                    extra = it.data(_ROL_TIP_ESTANDAR) or ""
-                    it.setToolTip(" · ".join(x for x in (tip, extra) if x))
-                else:
-                    it.setFlags(flags)
-                    it.setToolTip("sin sensor en común con la selección")
-                    base = it.data(_ROL_TEXTO_BASE)
-                    if base:
-                        it.setText(base + _SUFIJO_GRIS)
+                it.setFlags(flags | Qt.ItemFlag.ItemIsEnabled)     # todo se puede tildar; el sensor avisa
+                base = it.data(_ROL_TEXTO_BASE)
+                if base:
+                    it.setText(base)
+                tip = "Principal: define sensor y parámetros" \
+                    if sel and sn == sel[0] and not self._es_elev() else ""
+                extra = it.data(_ROL_TIP_ESTANDAR) or ""
+                it.setToolTip(" · ".join(x for x in (tip, extra) if x))
         finally:
             self.lista_indices.blockSignals(False)
         rotulos = {sn: elev.rotulo_derivado(sn) for sn in sel} if self._es_elev() else None
@@ -453,7 +450,7 @@ class PanelFormulario(QWidget):
             return
         antes = self._sel[0] if self._sel else None
         if marcar:
-            if sn in self._sel or (self._sel and not self._hay_sensor_comun([*self._sel, sn])):
+            if sn in self._sel:
                 self._estados_lista()
                 return
             self._sel.append(sn)
@@ -494,36 +491,102 @@ class PanelFormulario(QWidget):
         """La fila "Parámetros" solo se ve si algún índice elegido tiene parámetros ajustables."""
         self._f_idx.setRowVisible(self.panel_params, bool(self.panel_params.valores()))
 
+    def _periodos_iso(self) -> list[tuple[str, str]]:
+        f = "yyyy-MM-dd"
+        pares = [(self.fecha_inicio.date().toString(f), self.fecha_fin.date().toString(f))]
+        if self.producto_actual() is Producto.COMPARACION:
+            pares.append((self.fecha_inicio_2.date().toString(f), self.fecha_fin_2.date().toString(f)))
+        return pares
+
+    @staticmethod
+    def _faltantes_texto(faltan: list[str]) -> str:
+        resto = f" y {len(faltan) - 3} más" if len(faltan) > 3 else ""
+        return "sin " + ", ".join(faltan[:3]) + resto
+
+    def _rotular_sensores(self) -> None:
+        """Texto de cada ítem del combo: sufijo de lo que le falta o de fechas sin datos."""
+        periodos = self._periodos_iso()
+        self.combo_sensor.blockSignals(True)
+        try:
+            for k in range(self.combo_sensor.count()):
+                sen, faltan = self.combo_sensor.itemData(k), self.combo_sensor.itemData(k, _ROL_FALTAN)
+                if not hasattr(sen, "collection_id"):       # ítems de DEM: sin sufijos
+                    continue
+                texto = sen.rotulo_ui
+                if faltan:
+                    texto += " · " + self._faltantes_texto(faltan)
+                elif not all(catalogo.cubre_periodo(sen, a, b) for a, b in periodos):
+                    texto += " · sin datos en tus fechas"
+                self.combo_sensor.setItemText(k, texto)
+        finally:
+            self.combo_sensor.blockSignals(False)
+
     def _repoblar_sensores(self, conservar: bool) -> None:
-        """`combo_sensor` = intersección de sensores de la selección (sin señales)."""
+        """`combo_sensor` = sensores que calculan algún índice elegido; los que no calculan
+        todos quedan deshabilitados con el motivo (sin señales)."""
         actual = self._sensor_actual()
         if not hasattr(actual, "collection_id"):    # el combo traía DEMs: se vuelve al sensor previo
             actual = self._sensor_espectral
+        sel = self.indices_seleccionados()
         self.combo_sensor.blockSignals(True)
         try:
             self.combo_sensor.clear()
-            ofrecidos = catalogo.sensores_ofrecidos(self.indices_seleccionados())
-            for k, sen in enumerate(ofrecidos):
+            filas = catalogo.compatibilidad(sel)
+            completos = [p for p, f in filas if not f]
+            for k, (sen, faltan) in enumerate(filas):
                 self.combo_sensor.addItem(sen.rotulo_ui, sen)
-                self.combo_sensor.setItemData(k, catalogo.tooltip_sensor(sen), Qt.ItemDataRole.ToolTipRole)
+                self.combo_sensor.setItemData(k, faltan, _ROL_FALTAN)
+                tip = catalogo.tooltip_sensor(sen)
+                if faltan:
+                    tip += f" No calcula {', '.join(faltan)}."
+                    self.combo_sensor.model().item(k).setEnabled(False)
+                self.combo_sensor.setItemData(k, tip, Qt.ItemDataRole.ToolTipRole)
             pos = -1
             if conservar and actual is not None:
-                pos = self.combo_sensor.findText(actual.rotulo_ui)
+                pos = next((k for k, (p, f) in enumerate(filas)
+                            if not f and p.collection_id == actual.collection_id), -1)
             if pos >= 0:
                 self.combo_sensor.setCurrentIndex(pos)
             else:
-                defecto = catalogo.elegir_default(ofrecidos)
-                if defecto is not None:
-                    self.combo_sensor.setCurrentIndex(ofrecidos.index(defecto))
+                defecto = catalogo.elegir_default(completos)
+                self.combo_sensor.setCurrentIndex(
+                    next(k for k, (p, _) in enumerate(filas) if p is defecto) if defecto is not None else -1)
             if conservar and actual is not None and pos < 0:
-                if self._indice_recien_tildado and self.combo_sensor.count():
-                    nuevo = self.combo_sensor.currentText()
+                if self._indice_recien_tildado and self.combo_sensor.currentIndex() >= 0:
+                    nuevo = self.combo_sensor.currentData().rotulo_ui
                     ind = self._indice_recien_tildado
                     self._mostrar_aviso_sensor(
                         f"Cambié a {nuevo} porque {ind} no existe en {actual.rotulo_ui}. "
                         f"Si querés seguir con {actual.rotulo_ui}, sacá {ind}.")
         finally:
             self.combo_sensor.blockSignals(False)
+        self._rotular_sensores()
+        self._actualizar_sin_sensor(bool(sel) and not completos)
+
+    def _actualizar_sin_sensor(self, sin_sensor: bool) -> None:
+        """Ningún sensor tiene todos los índices: dice cuáles sacar para que el resto entre."""
+        self._sin_sensor_comun = sin_sensor
+        self._sacar = []
+        texto = ""
+        if sin_sensor:
+            self._mostrar_aviso_sensor("")
+            self._f_sen.setRowVisible(self.lbl_desc_sensor, False)
+            res = catalogo.quitar_minimo(self.indices_seleccionados(), self._periodos_iso())
+            if res is not None:
+                self._sacar, sen = list(res[0]), res[1]
+                lista = " y ".join(self._sacar) if len(self._sacar) < 3 else ", ".join(self._sacar)
+                texto = (f"Ningún sensor tiene todos tus índices. Sacando {lista}, "
+                         f"el resto entra en {catalogo.nombre_corto(sen)}.")
+                self.btn_sacar_indices.setText(f"Sacar {lista}")
+            else:
+                texto = "Ningún sensor tiene todos tus índices."
+        self.lbl_sin_sensor.setText(texto)
+        self._f_sen.setRowVisible(self.lbl_sin_sensor, bool(texto))
+        self._f_sen.setRowVisible(self.btn_sacar_indices, bool(self._sacar))
+
+    def _sacar_indices_sugeridos(self) -> None:
+        for sn in list(self._sacar):
+            self._cambiar_seleccion(sn, False)
 
     def _mostrar_aviso_sensor(self, texto: str) -> None:
         self.lbl_aviso_sensor.setText(texto)
@@ -947,6 +1010,8 @@ class PanelFormulario(QWidget):
         """Por qué no se puede ejecutar aunque falte o no la zona: sin índice o fechas inválidas."""
         if not self._sel:
             return "Elegí al menos un derivado de elevación" if self._es_elev() else "Elegí al menos un índice"
+        if not self._es_elev() and self._sin_sensor_comun:
+            return "Ningún sensor tiene todos los índices elegidos"
         return self._mensaje_fechas()
 
     def _aplicar_limites_fechas(self) -> None:
@@ -956,6 +1021,8 @@ class PanelFormulario(QWidget):
         msg = msg or self._mensaje_periodos()
         self.lbl_fechas.setText(msg or "")
         self._form_resto.setRowVisible(self.lbl_fechas, bool(msg))
+        if not self._es_elev():
+            self._rotular_sensores()
         if self._sugeridos:
             self.btn_usar_sugerido.setText(f"Usar {catalogo.nombre_corto(self._sugeridos[0])}")
         self._form_resto.setRowVisible(self.btn_usar_sugerido, bool(self._sugeridos))

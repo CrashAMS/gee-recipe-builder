@@ -1,3 +1,4 @@
+from app.dominio import catalogo
 from app.dominio.catalogo.sensores import PERFILES, sensores_compatibles, sensores_con_mascara
 
 
@@ -104,3 +105,29 @@ def test_sensores_que_cubren_sugiere_sr_antes_que_toa():
     ids = [p.collection_id for p in cubren]
     assert ids[0] == "LANDSAT/LC08/C02/T1_L2"
     assert ids.index("COPERNICUS/S2_HARMONIZED") > ids.index("LANDSAT/LE07/C02/T1_L2")
+
+
+def test_compatibilidad_completos_primero_y_faltan():
+    filas = catalogo.compatibilidad(["NDREI", "DBI"])
+    assert filas and all(f for _, f in filas)          # ninguno tiene los dos
+    assert {tuple(f) for _, f in filas} == {("DBI",), ("NDREI",)}
+    filas = catalogo.compatibilidad(["NDVI", "NDREI"])
+    completos = [p for p, f in filas if not f]
+    assert completos and all(p.collection_id.startswith("COPERNICUS/") for p in completos)
+    assert [bool(f) for _, f in filas] == sorted(bool(f) for _, f in filas)
+    assert all(not p.deprecada for p, _ in filas)
+    assert catalogo.compatibilidad([]) == []
+
+
+def test_quitar_minimo():
+    assert catalogo.quitar_minimo(["NDVI", "EVI"]) is None          # ya hay sensor
+    sacar, sen = catalogo.quitar_minimo(["NDREI", "DBI"])
+    assert sacar == ["DBI"]                                          # conserva el principal
+    assert sen.collection_id.startswith("COPERNICUS/")
+    sacar, sen = catalogo.quitar_minimo(["DBI", "NDREI"])
+    assert sacar == ["NDREI"] and sen.collection_id.startswith("LANDSAT/")
+    sacar, _ = catalogo.quitar_minimo(["NDREI", "CIRE", "DBI"])
+    assert sacar == ["DBI"]
+    sacar, _ = catalogo.quitar_minimo(["NDREI", "DBI", "NBLIOLI"])   # dos térmicos: se sacan solo si no hay otra
+    assert set(sacar) == {"NDREI"} or set(sacar) == {"DBI", "NBLIOLI"}
+    assert len(sacar) <= 2

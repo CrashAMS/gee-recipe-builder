@@ -133,12 +133,11 @@ def test_aviso_cuando_el_sensor_cambia_por_un_indice_nuevo(ventana):
     assert f.lbl_aviso_sensor.isHidden()
 
 
-def test_indices_grises_dicen_el_motivo_en_el_texto(ventana):
+def test_indices_sin_sensor_comun_ya_no_se_grisan(ventana):
     f = ventana.form
     solo(f, "AFRI1600")
-    assert not item_lista(f, "CCI").flags() & Qt.ItemFlag.ItemIsEnabled
-    assert item_lista(f, "CCI").text().endswith(" — no disponible con la selección")
-    assert item_lista(f, "NDVI").text() == "★ NDVI — " + item_lista(f, "NDVI").text().split(" — ", 1)[1]
-    assert "no disponible" not in item_lista(f, "NDVI").text()
-    f._cambiar_seleccion("AFRI1600", False)     # sin selección vuelven a estar disponibles
+    assert item_lista(f, "CCI").flags() & Qt.ItemFlag.ItemIsEnabled
     assert "no disponible" not in item_lista(f, "CCI").text()
+    assert item_lista(f, "NDVI").text() == "★ NDVI — " + item_lista(f, "NDVI").text().split(" — ", 1)[1]
+    f._cambiar_seleccion("CCI", True)           # se tilda igual: el sensor dice qué pasa
+    assert f.indices_seleccionados() == ["AFRI1600", "CCI"]
