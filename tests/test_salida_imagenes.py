@@ -181,6 +181,8 @@ def _descargar(monkeypatch, tmp_path, **kw):
 def test_descargar_separados_pide_file_per_band_y_devuelve_carpeta(monkeypatch, tmp_path):
     img, out = _descargar(monkeypatch, tmp_path, archivos="separados", bandas=["NDVI", "EVI"])
     assert img.params["filePerBand"] is True
+    # con ZIPPED_GEO_TIFF, GEE ignora filePerBand y devuelve un solo .tif (verificado en vivo)
+    assert img.params["format"] == "ZIPPED_GEO_TIFF_PER_BAND"
     assert out == str(tmp_path / "o")
     assert sorted(p.name for p in (tmp_path / "o").iterdir()) == ["o_EVI.tif", "o_NDVI.tif"]
 
@@ -433,3 +435,10 @@ def test_construir_imagen_serie_una_banda_por_indice_y_periodo(monkeypatch):
 def test_scripts_serie_castean_a_float():
     r = _receta(**SERIE_MENSUAL, imagenes_serie=True, salida=Salida.DRIVE)
     assert ".toFloat()" in dialecto_js.compilar(r) and ".toFloat()" in dialecto_python.compilar(r)
+
+
+def test_configs_por_banda_nombre_largo_no_repite_descripcion():
+    cfg = ConfigExport("x" * 120, "serie", DestinoExport.DRIVE, region="R", carpeta_drive="C")
+    descs = [c.descripcion for _, c in configs_por_banda(cfg, ["NBR_2014", "NBR_2015"])]
+    assert len(set(descs)) == 2 and all(len(d) <= 100 for d in descs)
+    assert descs[0].endswith("_NBR_2014")

@@ -67,8 +67,11 @@ def descargar_imagen(imagen: "ee.Image", region, scale, crs, ruta_destino, timeo
     límite (cómputo / 32MB) surgen en getDownloadURL y se clasifican [HALLAZGO-1.1].
     `archivos="separados"`: `filePerBand=True` y un .tif por banda en una carpeta (devuelve la carpeta)."""
     separados = archivos == "separados"
-    params = {"scale": scale, "region": region, "crs": crs, "format": "ZIPPED_GEO_TIFF",
-              # stack: N índices = UN .tif multibanda; separados: GEE arma un .tif por banda
+    # stack: N índices = UN .tif multibanda; separados: GEE arma un .tif por banda. Ojo: con
+    # format="ZIPPED_GEO_TIFF" GEE ignora filePerBand=True y devuelve un solo .tif (verificado en vivo
+    # 2026-12-15); por banda hay que pedir ZIPPED_GEO_TIFF_PER_BAND (entradas `<name>.<banda>.tif`).
+    params = {"scale": scale, "region": region, "crs": crs,
+              "format": "ZIPPED_GEO_TIFF_PER_BAND" if separados else "ZIPPED_GEO_TIFF",
               "filePerBand": separados}
     try:
         url = imagen.getDownloadURL(params)

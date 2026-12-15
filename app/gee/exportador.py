@@ -113,7 +113,12 @@ def sanitizar_descripcion(nombre: str) -> str:
 def configs_por_banda(cfg: ConfigExport, bandas) -> list[tuple[str, ConfigExport]]:
     """Un export por banda (`archivos="separados"`): `(banda, cfg)` con descripción y prefijo
     `<base>_<banda>`. La imagen de cada uno es `image.select(banda)`."""
-    return [(b, replace(cfg, descripcion=f"{cfg.descripcion}_{b}", prefijo_archivo=f"{cfg.prefijo_archivo}_{b}"))
+    # La banda va al FINAL y la base se recorta antes, para que el tope de 100 caracteres de la
+    # descripción no corte el sufijo y deje dos tareas con el mismo nombre.
+    def _desc(b: str) -> str:
+        suf = "_" + sanitizar_descripcion(b)
+        return sanitizar_descripcion(cfg.descripcion)[:max(1, 100 - len(suf))] + suf
+    return [(b, replace(cfg, descripcion=_desc(b), prefijo_archivo=f"{cfg.prefijo_archivo}_{b}"))
             for b in bandas]
 
 
