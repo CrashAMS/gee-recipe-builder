@@ -90,6 +90,20 @@ def _form_layout(cuerpo: QWidget) -> QFormLayout:
     return f
 
 
+
+def _seguir_pagina_calendario(de: QDateEdit) -> None:
+    """Al cambiar año o mes en el calendario desplegable, la fecha los sigue (mismo día).
+
+    Sin esto Qt solo cambia la página mostrada: el usuario escribe 2014 en el año, cierra,
+    y la fecha sigue en el año anterior.
+    """
+    def _pagina(anio: int, mes: int) -> None:
+        dia = min(de.date().day(), QDate(anio, mes, 1).daysInMonth())
+        nueva = QDate(anio, mes, dia)
+        if nueva != de.date():
+            de.setDate(nueva)
+    de.calendarWidget().currentPageChanged.connect(_pagina)
+
 class PanelFormulario(QWidget):
     cambiado = Signal()
 
@@ -236,6 +250,7 @@ class PanelFormulario(QWidget):
             de.setCalendarPopup(True)
             de.setKeyboardTracking(False)     # valida al terminar de escribir, no en cada tecla
             de.setDisplayFormat("yyyy-MM-dd")
+            _seguir_pagina_calendario(de)
         self.chk_mascara = QCheckBox("Aplicar máscara de nubes")
         self.chk_mascara.setChecked(True)
         self.chk_nubes = QCheckBox("Descartar escenas con nubes ≥")
@@ -293,6 +308,7 @@ class PanelFormulario(QWidget):
             de.setCalendarPopup(True)
             de.setKeyboardTracking(False)
             de.setDisplayFormat("yyyy-MM-dd")
+            _seguir_pagina_calendario(de)
         self.lbl_desde = QLabel("Desde")
         self.lbl_hasta = QLabel("Hasta")
         self.lbl_desde_2 = QLabel("Después: desde")
