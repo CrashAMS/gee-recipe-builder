@@ -689,6 +689,7 @@ class PanelFormulario(QWidget):
             if self._escala_manual:
                 self._set_escala_silencioso(self._escala_espectral)
         self._fuente = fuente
+        self._msg_escala_repuesta = ""
         self._mostrar_aviso_sensor("")
         self._marcar_boton_fuente(fuente)
         self._lbl_titulo_indice.setText("Elevación" if a_elev else "Índice espectral")
