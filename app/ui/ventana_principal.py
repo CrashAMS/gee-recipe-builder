@@ -15,7 +15,7 @@ from app.dominio.compilador import dialecto_js, dialecto_python
 from app import recientes
 from app.dominio.errores import ColumnaTablaEnConflicto, DemasiadosPeriodos, RecetaJSONInvalida
 from app.dominio.periodos import periodos
-from app.dominio import avisos, catalogo, tabla_poligonos
+from app.dominio import avisos, catalogo, salida_imagenes, tabla_poligonos
 from app.dominio.catalogo import elevacion
 from app.dominio.receta import Producto, Salida, bandas_comparacion, nombre_bandas
 from app.dominio.receta_json import a_json, desde_json
@@ -87,6 +87,9 @@ def _nombre_base(receta) -> str:
     """Nombre sugerido de archivo: bandas + fechas; en elevación (sin fechas) bandas + DEM."""
     if receta.fuente == elevacion.FUENTE_ELEVACION:
         return f"{nombre_bandas(receta.indices)}_{receta.sensor}"
+    if receta.producto is Producto.SERIE_TEMPORAL:     # imágenes de la serie (el CSV lleva su propio nombre)
+        return (f"serie_imagenes_{nombre_bandas(receta.indices)}_{receta.periodo}_"
+                f"{receta.fecha_inicio}_{receta.fecha_fin}")
     if receta.producto is Producto.COMPARACION:
         return (f"{nombre_bandas(receta.indices)}_antes_{receta.fecha_inicio}_{receta.fecha_fin}"
                 f"_despues_{receta.fecha_inicio_2}_{receta.fecha_fin_2}")
@@ -566,9 +569,9 @@ class VentanaPrincipal(QMainWindow):
         if not config.hay_project_configurado() and not self._pedir_project():
             return
 
-        # Ruteo por producto: ni la serie ni la tabla usan `salida`.
+        # Ruteo por producto: la tabla no usa `salida`; la serie solo con imágenes por período.
         if receta.producto is Producto.SERIE_TEMPORAL:
-            self._lanzar_serie(receta)
+            self._ejecutar_serie(receta)
             return
         if receta.producto is Producto.TABLA_POLIGONOS:
             self._lanzar_tabla(receta)
@@ -588,10 +591,28 @@ class VentanaPrincipal(QMainWindow):
             self._lanzar_preview(interactivo=True)
             return
 
-        destino, _ = QFileDialog.getSaveFileName(self, "Guardar GeoTIFF", "salida.tif",
-                                                 "GeoTIFF (*.tif)")
+        destino = self._pedir_destino_tif(receta)
         if not destino:
             return
+        self._descargar_imagenes(receta, destino)
+
+    def _pedir_destino_tif(self, receta) -> str:
+        """Diálogo de guardado. Con un GeoTIFF por banda el nombre elegido da también el de la carpeta
+        donde se escriben los archivos."""
+        if self._es_separados(receta):
+            destino, _ = QFileDialog.getSaveFileName(
+                self, "Guardar los GeoTIFF (se crea una carpeta con este nombre)",
+                f"{_nombre_base(receta)}.tif", "GeoTIFF (*.tif)")
+        else:
+            destino, _ = QFileDialog.getSaveFileName(self, "Guardar GeoTIFF", "salida.tif",
+                                                     "GeoTIFF (*.tif)")
+        return destino
+
+    @staticmethod
+    def _es_separados(receta) -> bool:
+        return receta.archivos == "separados" and len(salida_imagenes.bandas_receta(receta)) > 1
+
+    def _descargar_imagenes(self, receta, destino: str) -> None:
         self._receta_en_curso = receta   # DEC-2 F0: si excede el límite, F4 reusa esta receta
         self.btn_ejecutar.setEnabled(False)
         self.btn_ejecutar.setText("Descargando…")
@@ -605,7 +626,10 @@ class VentanaPrincipal(QMainWindow):
 
     def _on_ok(self, ruta) -> None:
         self.statusBar().showMessage(f"Descarga lista: {ruta}")
-        QMessageBox.information(self, "Listo", f"Imagen descargada en:\n{ruta}")
+        if Path(ruta).is_dir():
+            QMessageBox.information(self, "Listo", f"Imágenes descargadas (un GeoTIFF por banda) en la carpeta:\n{ruta}")
+        else:
+            QMessageBox.information(self, "Listo", f"Imagen descargada en:\n{ruta}")
 
     def _on_error(self, tipo: str, mensaje: str) -> None:
         self.statusBar().showMessage(_titulo_error("La ejecución no terminó", tipo), 10000)
@@ -633,23 +657,43 @@ class VentanaPrincipal(QMainWindow):
     def _serie_en_curso(self) -> bool:
         return self._worker_serie is not None and not self._worker_serie.ha_terminado()
 
-    def _lanzar_serie(self, receta) -> None:
-        """Valida los períodos en el hilo GUI (sin tocar GEE), abre el diálogo y lanza el worker."""
+    def _ejecutar_serie(self, receta) -> None:
+        """Serie: los valores (gráfico y CSV) de siempre y, con `imagenes_serie`, también las imágenes de
+        cada período por la salida elegida (descarga a disco o Drive). El destino se pide antes de lanzar
+        nada; si la serie no arranca (en curso, demasiados períodos) tampoco se piden las imágenes."""
+        if not receta.imagenes_serie:
+            self._lanzar_serie(receta)
+            return
+        destino = ""
+        if receta.salida is Salida.DESCARGA:
+            destino = self._pedir_destino_tif(receta)
+            if not destino:
+                return
+        if not self._lanzar_serie(receta):
+            return
+        if receta.salida is Salida.DRIVE:
+            self._lanzar_construccion_export(receta)
+        else:
+            self._descargar_imagenes(receta, destino)
+
+    def _lanzar_serie(self, receta) -> bool:
+        """Valida los períodos en el hilo GUI (sin tocar GEE), abre el diálogo y lanza el worker.
+        Devuelve False si no arrancó."""
         if self._serie_en_curso():
             QMessageBox.information(self, "Serie en curso",
                                     "Ya hay una serie calculándose: cancelala o esperá a que termine.")
             if self._dialogo_serie is not None:
                 self._dialogo_serie.show()
                 self._dialogo_serie.raise_()
-            return
+            return False
         try:
             lista = periodos(receta.fecha_inicio, receta.fecha_fin, receta.periodo)
         except DemasiadosPeriodos as e:
             QMessageBox.warning(self, "Demasiados períodos", str(e))
-            return
+            return False
         except ValueError as e:
             QMessageBox.warning(self, "Rango de fechas inválido", str(e))
-            return
+            return False
         if self._dialogo_serie is not None:
             self._dialogo_serie.close()
             self._dialogo_serie.deleteLater()
@@ -669,6 +713,7 @@ class VentanaPrincipal(QMainWindow):
         dlg.show()
         self.statusBar().showMessage(f"Calculando la serie temporal: {len(lista)} períodos…")
         self.pool.start(worker)
+        return True
 
     # ---- tabla por polígono (F9) ----
     def _lanzar_tabla(self, receta) -> None:
@@ -745,7 +790,8 @@ class VentanaPrincipal(QMainWindow):
         receta = self._receta_export_en_curso
         nombre = _nombre_base(receta)
         dlg = DialogoExportDrive(imagen, region, self.gestor_exports, sugerencia_nombre=nombre,
-                                 scale=receta.escala, parent=self)
+                                 scale=receta.escala, parent=self, archivos=receta.archivos,
+                                 bandas=salida_imagenes.bandas_receta(receta))
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.show()   # no modal (F5): cerrarlo no afecta al export
 

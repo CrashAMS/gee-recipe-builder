@@ -30,6 +30,9 @@ class Producto(str, Enum):
     COMPARACION = "comparacion"            # antes / después: 3 bandas por índice (X_antes, X_despues, dX)
 
 
+# Cómo se entregan las imágenes con varias bandas: un solo GeoTIFF multibanda (stack) o uno por banda.
+ARCHIVOS: tuple[str, ...] = ("stack", "separados")
+
 # Períodos de agregación de la serie temporal (solo con producto == serie_temporal).
 PERIODOS: tuple[str, ...] = ("mensual", "16_dias", "anual")
 MOTIVO_SOMBREADO_TABLA = ("El sombreado no se puede resumir por polígono: es una imagen de luz y sombra "
@@ -88,6 +91,11 @@ class Receta:
     # Obligatorios con producto == comparacion; None en cualquier otro caso.
     fecha_inicio_2: str | None = None
     fecha_fin_2: str | None = None
+    # "stack" (default; recetas viejas sin el campo) = un GeoTIFF multibanda | "separados" = uno por banda.
+    archivos: str = "stack"
+    # Solo con serie temporal: además de la tabla de valores, una imagen por período (una banda por
+    # índice x período). Necesita salida descarga o drive.
+    imagenes_serie: bool = False
 
     def __post_init__(self):
         """Coacciona `composicion`/`salida`/`producto` a sus enums si llegan como str
@@ -154,6 +162,17 @@ class Receta:
             raise ValueError(
                 f"periodo solo aplica a la serie temporal; con producto "
                 f"'{self.producto.value}' debe ser None (recibí {self.periodo!r}).")
+        if self.archivos not in ARCHIVOS:
+            raise ValueError(f"archivos debe ser uno de {', '.join(ARCHIVOS)}; recibí {self.archivos!r}.")
+        if not isinstance(self.imagenes_serie, bool):
+            raise ValueError(f"imagenes_serie debe ser true o false; recibí {self.imagenes_serie!r}.")
+        if self.imagenes_serie:
+            if self.producto is not Producto.SERIE_TEMPORAL:
+                raise ValueError("imagenes_serie solo aplica a la serie temporal; "
+                                 f"con producto '{self.producto.value}' debe ser False.")
+            if self.salida is Salida.PREVIEW:
+                raise ValueError("Las imágenes de la serie se descargan o van a Drive: "
+                                 "elegí la salida Descarga o Drive (no Preview).")
         if elev and self.producto is Producto.TABLA_POLIGONOS and "sombreado" in ind:
             raise ValueError(MOTIVO_SOMBREADO_TABLA)
         if self.features is not None:

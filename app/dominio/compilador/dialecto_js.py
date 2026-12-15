@@ -313,23 +313,54 @@ def _mapa_comparacion(plan: PlanCompilacion, dif: Diferencia) -> list[str]:
             f"Map.addLayer(img.select('d{i}'), {{min: {dmn:g}, max: {dmx:g}, palette: {dpal}}}, 'd{i}');"]
 
 
+def _separados(archivos: str, bandas: tuple[str, ...]) -> bool:
+    return archivos == "separados" and len(bandas) > 1
+
+
+def _lista_js(bandas) -> str:
+    return "[" + ", ".join(f"'{b}'" for b in bandas) + "]"
+
+
+def _exportar(imagen: str, bandas: tuple[str, ...], tipo: Salida, escala: int, descripcion: str,
+              archivos: str) -> list[str]:
+    """Descarga directa o export a Drive de `imagen` (con `bandas`). Un archivo multibanda (stack) o,
+    con `archivos="separados"`, un bucle con un link / un export por banda. Preview: sin líneas."""
+    if tipo is Salida.PREVIEW:
+        return []
+    sep = _separados(archivos, bandas)
+    if tipo is Salida.DESCARGA and not sep:
+        return ["// Salida: link de descarga directa (GeoTIFF, hasta ~32 MB). Aparece en la consola; para",
+                "// una zona más grande usá la salida a Drive o subí la escala (más metros por píxel).",
+                f"var url = {imagen if imagen == 'stack' else _banda(bandas)}.getDownloadURL("
+                f"{{scale: {escala}, region: aoi, format: 'GEO_TIFF'}});", "print(url);"]
+    if tipo is Salida.DESCARGA:
+        return ["// Salida: un link de descarga por banda (un GeoTIFF por banda, cada uno hasta ~32 MB).",
+                "// Aparecen en la consola; para una zona más grande usá la salida a Drive o subí la escala.",
+                f"var nombresBandas = {_lista_js(bandas)};",
+                "nombresBandas.forEach(function(b){",
+                f"  print(b, {imagen}.select(b).getDownloadURL("
+                f"{{scale: {escala}, region: aoi, format: 'GEO_TIFF'}}));",
+                "});"]
+    if not sep:
+        return ["// Salida: crea una tarea de exportación a Google Drive. Después de Run, andá a la",
+                "// pestaña Tasks (arriba a la derecha) y apretá Run en la tarea.",
+                f"Export.image.toDrive({{image: {imagen if imagen == 'stack' else _banda(bandas)}, region: aoi, "
+                f"scale: {escala}, description: '{descripcion}'}});"]
+    return ["// Salida: una tarea de exportación a Google Drive por banda (un GeoTIFF por banda). Después de Run,",
+            "// andá a la pestaña Tasks (arriba a la derecha) y apretá Run en cada tarea.",
+            f"var nombresBandas = {_lista_js(bandas)};",
+            "nombresBandas.forEach(function(b){",
+            f"  Export.image.toDrive({{image: {imagen}.select(b), region: aoi, "
+            f"scale: {escala}, description: '{descripcion}_' + b}});",
+            "});"]
+
+
 def _cola_salida(plan: PlanCompilacion) -> list[str]:
     s = plan.paso(TipoPaso.SALIDA)
-    banda = _banda(s.bandas)
     dif = plan.paso(TipoPaso.DIFERENCIA)
     mapa = (_mapa_comparacion(plan, dif) if dif
             else _mapa(plan, _banda(s.bandas[:1]), s.bandas[0]))   # solo el primer índice
-    if s.tipo is Salida.DESCARGA:
-        return mapa + ["// Salida: link de descarga directa (GeoTIFF, hasta ~32 MB). Aparece en la consola; para",
-                       "// una zona más grande usá la salida a Drive o subí la escala (más metros por píxel).",
-                       f"var url = {banda}.getDownloadURL("
-                       f"{{scale: {s.escala_m}, region: aoi, format: 'GEO_TIFF'}});", "print(url);"]
-    if s.tipo is Salida.DRIVE:
-        return mapa + ["// Salida: crea una tarea de exportación a Google Drive. Después de Run, andá a la",
-                       "// pestaña Tasks (arriba a la derecha) y apretá Run en la tarea.",
-                       f"Export.image.toDrive({{image: {banda}, region: aoi, "
-                       f"scale: {s.escala_m}, description: '{s.descripcion}'}});"]
-    return mapa
+    return mapa + _exportar("img", s.bandas, s.tipo, s.escala_m, s.descripcion, s.archivos)
 
 
 def _serie(s: Serie, plan: PlanCompilacion) -> list[str]:
@@ -372,7 +403,31 @@ def _serie(s: Serie, plan: PlanCompilacion) -> list[str]:
         f"print(ui.Chart.feature.byFeature(serie, 'periodo_inicio', {columnas}));",
     ]
     comp = f"col.{reductor(s.reductor)}"
+    if s.bandas:
+        lineas += _imagenes_serie(s)
     return lineas + _mapa(plan, f"{comp}.select('{s.indices[0]}')", s.indices[0])
+
+
+def _imagenes_serie(s: Serie) -> list[str]:
+    """Serie con imágenes: la composición de cada período, una banda por índice y período
+    (`<INDICE>_<etiqueta>`) en un solo stack, y su salida (descarga / Drive; stack o una por banda)."""
+    etiquetas = "[" + ", ".join(js_str(e) for e in s.etiquetas) + "]"
+    ind = "[" + ", ".join(js_str(i) for i in s.indices) + "]"
+    lineas = ["// Imágenes de cada período: una banda por índice y período (nombre <INDICE>_<etiqueta>), todas en un",
+              "// solo stack. Un período sin imágenes queda con la banda enmascarada.",
+              f"var etiquetas = {etiquetas};",
+              f"var indices = {ind};",
+              f"var vacia = ee.Image.constant({[0] * len(s.indices)}).rename(indices).selfMask();",
+              "var bandasPeriodo = [];",
+              "indices.forEach(function(ind){",
+              "  periodos.forEach(function(p, k){",
+              "    var sub = col.filterDate(p[0], p[1]);",
+              f"    var comp = ee.Image(ee.Algorithms.If(sub.size().gt(0), sub.{reductor(s.reductor)}.select(indices), vacia)).toFloat();  // float: la banda vacía es entera y GEE no mezcla tipos en un GeoTIFF",
+              "    bandasPeriodo.push(comp.select(ind).rename(ind + '_' + etiquetas[k]));",
+              "  });",
+              "});",
+              "var stack = ee.Image.cat(bandasPeriodo).clip(aoi);"]
+    return lineas + _exportar("stack", s.bandas, s.salida, s.escala_m, s.descripcion, s.archivos)
 
 
 def _tabla(t: Tabla, plan: PlanCompilacion) -> list[str]:

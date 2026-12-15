@@ -12,7 +12,9 @@ from app.dominio.catalogo import propios as _propios
 from app.dominio.compilador import mascara_extra as _mx
 from app.dominio.catalogo.indices import resta_antes_menos_despues
 from app.dominio.catalogo.sensores import PERFILES
+from app.dominio.periodos import periodos
 from app.dominio.receta import bandas_comparacion
+from app.dominio.salida_imagenes import bandas_serie, etiqueta_periodo
 from .descarga import descargar_imagen
 from .errores import ColeccionVacia, DescargaExcedeLimite, ErrorEjecucionGEE
 
@@ -48,6 +50,10 @@ class SolicitudEjecucion:
     # Comparación antes/después: fecha_inicio/fecha_fin = "antes"; estas dos = "después".
     fecha_inicio_2: str | None = None
     fecha_fin_2: str | None = None
+    # Serie temporal con imágenes: una banda por índice x período (`<INDICE>_<etiqueta>`).
+    periodo: str | None = None
+    imagenes_serie: bool = False
+    archivos: str = "stack"              # "stack" (un .tif multibanda) | "separados" (un .tif por banda)
 
     @property
     def es_comparacion(self) -> bool:
@@ -56,7 +62,10 @@ class SolicitudEjecucion:
     @property
     def bandas_salida(self) -> list[str]:
         """Bandas de la imagen que devuelve `construir_imagen`: los índices, o con comparación
-        `X_antes`, `X_despues`, `dX` por índice."""
+        `X_antes`, `X_despues`, `dX` por índice; con `imagenes_serie`, `<INDICE>_<etiqueta>`."""
+        if self.imagenes_serie:
+            return bandas_serie(self.indices, periodos(self.fecha_inicio, self.fecha_fin, self.periodo),
+                                self.periodo)
         return bandas_comparacion(self.indices) if self.es_comparacion else list(self.indices)
 
 
@@ -197,6 +206,24 @@ def _comparar(antes: "ee.Image", despues: "ee.Image", indices: list[str]) -> "ee
     return ee.Image.cat(partes)
 
 
+def construir_imagen_serie(sol: SolicitudEjecucion) -> ee.Image:
+    """Serie con imágenes: la composición de la receta de cada período, una banda por índice x período
+    (`bandas_serie`, mismo orden). Un período sin escenas da bandas enmascaradas (no rompe)."""
+    col = construir_coleccion(sol)
+    n_ind = len(sol.indices)
+    vacia = ee.Image.constant([0] * n_ind).rename(list(sol.indices)).selfMask()
+    por_indice: dict[str, list] = {i: [] for i in sol.indices}
+    for ini, fin in periodos(sol.fecha_inicio, sol.fecha_fin, sol.periodo):
+        sub = col.filterDate(ini, fin)
+        comp = ee.Image(ee.Algorithms.If(
+            sub.size().gt(0), _REDUCTORES[sol.reduccion](sub).select(list(sol.indices)), vacia)).toFloat()
+        # toFloat: la banda vacía es entera y GEE no junta tipos distintos en un mismo GeoTIFF
+        etiqueta = etiqueta_periodo(ini, sol.periodo)
+        for i in sol.indices:
+            por_indice[i].append(comp.select(i).rename(f"{i}_{etiqueta}"))
+    return ee.Image.cat([b for i in sol.indices for b in por_indice[i]]).clip(sol.aoi)
+
+
 def construir_imagen(sol: SolicitudEjecucion) -> ee.Image:
     """Pipeline [decisión #9]: mask → scale → index (por imagen) → reduce → select → clip.
     Con `sol.fuente == "elevacion"` despacha a `construir_imagen_elevacion`. Con comparación
@@ -205,6 +232,8 @@ def construir_imagen(sol: SolicitudEjecucion) -> ee.Image:
     if _elev.es_elevacion(sol.fuente):
         return construir_imagen_elevacion(sol)
     _validar_reduccion(sol)
+    if sol.imagenes_serie:
+        return construir_imagen_serie(sol)
     if sol.es_comparacion:
         antes = _imagen_periodo(replace(sol, fecha_inicio_2=None, fecha_fin_2=None), "antes")
         despues = _imagen_periodo(replace(sol, fecha_inicio=sol.fecha_inicio_2, fecha_fin=sol.fecha_fin_2,
@@ -331,7 +360,8 @@ def verificar_banda_presente(imagen: ee.Image, bandas_esperadas: list[str]) -> N
 
 
 def ejecutar_a_disco(sol: SolicitudEjecucion, ruta_destino: str) -> str:
-    """Corre la receta y baja el .tif. Pre-chequea tamaño (F1) y banda presente."""
+    """Corre la receta y baja el .tif (o, con `archivos="separados"`, una carpeta con un .tif por
+    banda). Pre-chequea tamaño (F1) y banda presente."""
     imagen = construir_imagen(sol)
     verificar_banda_presente(imagen, sol.bandas_salida)  # [decisión #6]
 
@@ -353,4 +383,5 @@ def ejecutar_a_disco(sol: SolicitudEjecucion, ruta_destino: str) -> str:
             "Usá el export a Google Drive (Salida: Drive / Cloud) o subí `scale` / achicá la zona de estudio."
         )
 
-    return descargar_imagen(imagen, sol.aoi, sol.scale, sol.crs, ruta_destino)
+    return descargar_imagen(imagen, sol.aoi, sol.scale, sol.crs, ruta_destino,
+                            archivos=sol.archivos, bandas=sol.bandas_salida)

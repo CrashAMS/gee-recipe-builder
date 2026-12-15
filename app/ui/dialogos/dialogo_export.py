@@ -12,13 +12,14 @@ from PySide6.QtWidgets import (
     QPushButton, QVBoxLayout, QWidget,
 )
 
-from app.gee.exportador import ConfigExport, DestinoExport
+from app.gee.exportador import ConfigExport, DestinoExport, configs_por_banda
 from app.ui import tema
 
 
 class DialogoExportDrive(QDialog):
     def __init__(self, image, region, gestor, sugerencia_nombre: str = "export_gee",
-                 scale: float = 30.0, parent: QWidget | None = None):
+                 scale: float = 30.0, parent: QWidget | None = None,
+                 archivos: str = "stack", bandas=()):
         super().__init__(parent)
         self.setWindowTitle("Exportar a Google Drive / Cloud Storage")
         self._image = image
@@ -26,6 +27,10 @@ class DialogoExportDrive(QDialog):
         self._scale = scale
         self._gestor = gestor
         self._clave: str | None = None   # clave del lanzamiento propio en el gestor
+        # "separados" con varias bandas: un export por banda (image.select(b)); si no, un solo export.
+        self._bandas = list(bandas) if archivos == "separados" and len(list(bandas)) > 1 else []
+        self._claves: set[str] = set()   # claves de todos los lanzamientos propios
+        self._lanzados = 0
 
         # --- Form ---
         self._combo_destino = QComboBox()
@@ -88,19 +93,33 @@ class DialogoExportDrive(QDialog):
         self._btn_exportar.setEnabled(False)
         self._label_estado.setText("Lanzando export… (podés cerrar este diálogo)")
         tema.marcar(self._label_estado, "estado", "trabajando")
-        self._clave = uuid.uuid4().hex   # fijada antes: el gestor puede emitir enseguida
-        self._gestor.lanzar(self._image, cfg, clave=self._clave)
+        if self._bandas:                 # un task por banda: todas las claves se fijan antes de lanzar
+            lanzamientos = [(self._image.select(b), c, uuid.uuid4().hex)
+                            for b, c in configs_por_banda(cfg, self._bandas)]
+        else:
+            lanzamientos = [(self._image, cfg, uuid.uuid4().hex)]
+        self._claves = {k for _, _, k in lanzamientos}
+        self._clave = lanzamientos[0][2]
+        self._lanzados = 0
+        for imagen, c, clave in lanzamientos:
+            self._gestor.lanzar(imagen, c, clave=clave)
 
     def _on_lanzado(self, clave: str, task_id: str) -> None:
-        if clave != self._clave:
+        if clave not in self._claves:
             return
-        self._label_estado.setText(
-            f"Export lanzado en Earth Engine (tarea {task_id}). Seguilo en el panel Exports; "
-            "ya podés cerrar este diálogo.")
+        self._lanzados += 1
+        if len(self._claves) > 1:
+            self._label_estado.setText(
+                f"{self._lanzados} de {len(self._claves)} exports lanzados en Earth Engine (uno por banda). "
+                "Seguilos en el panel Exports; ya podés cerrar este diálogo.")
+        else:
+            self._label_estado.setText(
+                f"Export lanzado en Earth Engine (tarea {task_id}). Seguilo en el panel Exports; "
+                "ya podés cerrar este diálogo.")
         tema.marcar(self._label_estado, "estado", "ok")
 
     def _on_fallo(self, clave: str, mensaje: str) -> None:
-        if clave != self._clave:
+        if clave not in self._claves:
             return
         self._label_estado.setText(f"No se pudo lanzar el export: {mensaje}")
         tema.marcar(self._label_estado, "estado", "error")

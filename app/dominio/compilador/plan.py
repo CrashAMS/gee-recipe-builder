@@ -25,6 +25,7 @@ from app.dominio import tabla_poligonos
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.catalogo.indices import resta_antes_menos_despues
 from app.dominio.periodos import periodos
+from app.dominio.salida_imagenes import bandas_serie, etiqueta_periodo
 
 
 class TipoPaso(str, Enum):
@@ -113,6 +114,7 @@ class Salida:
     escala_m: int                   # scale en metros
     bandas: tuple[str, ...]         # == Indices.nombres
     descripcion: str                # nombre de la tarea / capa: nombre_bandas(indices)
+    archivos: str = "stack"         # "stack" (un export / una URL) | "separados" (uno por banda)
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,13 @@ class Serie:
     reductor: Composicion
     indices: tuple[str, ...]        # == Indices.nombres; columnas `<indice>_mean`
     escala_m: int                   # scale de reduceRegion
+    # Imágenes de cada período (receta.imagenes_serie): una banda por índice x período, en `bandas`
+    # (orden de `salida_imagenes.bandas_serie`). Vacío = la serie no baja imágenes.
+    bandas: tuple[str, ...] = ()
+    etiquetas: tuple[str, ...] = ()  # etiqueta de cada período, en el orden de `periodos`
+    salida: DestinoSalida = DestinoSalida.DESCARGA
+    archivos: str = "stack"
+    descripcion: str = ""
 
 
 @dataclass(frozen=True)
@@ -189,7 +198,14 @@ def construir_plan(r: Receta) -> PlanCompilacion:
     pasos += [Escala(r.sensor), Indices(nombres, tuple(sorted(r.parametros.items())))]
     if r.producto is Producto.SERIE_TEMPORAL:
         lista = periodos(r.fecha_inicio, r.fecha_fin, r.periodo)
-        pasos.append(Serie(tuple(lista), r.composicion, nombres, r.escala))
+        if r.imagenes_serie:
+            serie = Serie(tuple(lista), r.composicion, nombres, r.escala,
+                          tuple(bandas_serie(nombres, lista, r.periodo)),
+                          tuple(etiqueta_periodo(ini, r.periodo) for ini, _ in lista),
+                          r.salida, r.archivos, f"serie_imagenes_{nombre_bandas(nombres)}")
+        else:
+            serie = Serie(tuple(lista), r.composicion, nombres, r.escala)
+        pasos.append(serie)
     elif r.producto is Producto.TABLA_POLIGONOS:
         fc = tabla_poligonos.exigir_poligonos(r.features)
         columnas = tabla_poligonos.columnas_para(fc, nombres)
@@ -200,10 +216,11 @@ def construir_plan(r: Receta) -> PlanCompilacion:
     elif comparar:
         dif = Diferencia(nombres, tuple(resta_antes_menos_despues(i) for i in nombres))
         pasos += [Reductor(r.composicion), dif,
-                  Salida(r.salida, r.escala, dif.bandas, f"comparacion_{nombre_bandas(nombres)}")]
+                  Salida(r.salida, r.escala, dif.bandas, f"comparacion_{nombre_bandas(nombres)}",
+                         r.archivos)]
     else:
         pasos += [Reductor(r.composicion),
-                  Salida(r.salida, r.escala, nombres, nombre_bandas(nombres))]
+                  Salida(r.salida, r.escala, nombres, nombre_bandas(nombres), r.archivos)]
     return PlanCompilacion(tuple(pasos))
 
 
@@ -218,7 +235,7 @@ def _plan_elevacion(r: Receta, nombres: tuple[str, ...]) -> PlanCompilacion:
         pasos.append(Tabla(copy.deepcopy(fc), nombres, r.escala, rama, tuple(columnas),
                            f"tabla_{nombre_bandas(nombres)}"))
     else:
-        pasos.append(Salida(r.salida, r.escala, nombres, nombre_bandas(nombres)))
+        pasos.append(Salida(r.salida, r.escala, nombres, nombre_bandas(nombres), r.archivos))
     return PlanCompilacion(tuple(pasos))
 
 

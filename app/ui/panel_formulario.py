@@ -15,8 +15,9 @@ from app.dominio.aoi import FuenteAOI, bbox_de, tiene_area
 from app.dominio.estimador import aviso_de_tamano
 from app.dominio.errores import DemasiadosPeriodos, FuenteAOIError
 from app.dominio.periodos import TOPE_PERIODOS, periodos
+from app.dominio import salida_imagenes as _img
 from app.dominio.receta import (
-    MOTIVO_SOMBREADO_TABLA, PERIODOS, Composicion, Producto, Receta, Salida, bandas_comparacion)
+    MOTIVO_SOMBREADO_TABLA, PERIODOS, Composicion, Producto, Receta, Salida)
 from app.ui import tema
 from app.ui.chips_indices import ChipsIndices
 from app.ui.widget_parametros import PanelParametros
@@ -37,6 +38,16 @@ PRODUCTOS = [  # (etiqueta, Producto)
     ("Tabla por polígono", Producto.TABLA_POLIGONOS),
     ("Comparación (antes / después)", Producto.COMPARACION),
 ]
+# Qué entrega cada producto (bajo el combo Producto). Serie: el diálogo muestra el gráfico y exporta el CSV
+# (dialogo_serie.py); Tabla: una fila por polígono con las estadísticas de tabla_poligonos.SALIDAS_REDUCER.
+DESCRIPCION_PRODUCTO = {
+    Producto.IMAGEN: "Un mapa (GeoTIFF) del período: una composición por píxel.",
+    Producto.COMPARACION: "Dos mapas (antes y después) y su diferencia (dX), en GeoTIFF.",
+    Producto.SERIE_TEMPORAL: ("Un valor promedio de la zona por período: gráfico y CSV. Tildá "
+                              "'Descargar también las imágenes de cada período' para bajar el mapa de cada uno."),
+    Producto.TABLA_POLIGONOS: "Una fila por polígono con estadísticas del índice (CSV), sin mapa.",
+}
+_TXT_CHK_IMAGENES = "Descargar también las imágenes de cada período"
 _TIP_COMPARACION = ("Compara dos períodos y calcula la diferencia de cada índice, "
                     "por ejemplo antes y después de un incendio")
 _TIP_TABLA = "Media, mínimo, máximo, desvío y n de cada índice por polígono, conservando los atributos del archivo."
@@ -284,6 +295,20 @@ class PanelFormulario(QWidget):
             self.combo_producto.addItem(etiqueta, producto)
         self.combo_producto.setItemData(
             self.combo_producto.findData(Producto.COMPARACION), _TIP_COMPARACION, Qt.ItemDataRole.ToolTipRole)
+        self.lbl_desc_producto = QLabel()
+        self.lbl_desc_producto.setWordWrap(True)
+        self.lbl_desc_producto.setProperty("rol", "descripcion")
+        self.chk_imagenes_serie = QCheckBox(_TXT_CHK_IMAGENES)
+        self.chk_imagenes_serie.setToolTip(
+            "Además del gráfico y el CSV, entrega una imagen con una banda por índice y período "
+            "(nombre INDICE_período). Necesita la salida Descarga o Drive.")
+        self.combo_archivos = QComboBox()
+        for etiqueta, valor in _img.ETIQUETAS_ARCHIVOS:
+            self.combo_archivos.addItem(etiqueta, valor)
+        self.combo_archivos.setToolTip(_img.TOOLTIP_ARCHIVOS)
+        self.lbl_aviso_bandas = QLabel()
+        self.lbl_aviso_bandas.setWordWrap(True)
+        self.lbl_aviso_bandas.setProperty("rol", "ayuda")
         self.combo_periodo = QComboBox()
         for p in PERIODOS:                     # única fuente de los valores de período
             self.combo_periodo.addItem(_ETIQUETAS_PERIODO.get(p, p), p)
@@ -348,8 +373,13 @@ class PanelFormulario(QWidget):
         self.lbl_estimacion.setProperty("rol", "ayuda")
         f_r.addRow(self.lbl_estimacion)
         f_r.addRow("Producto", self.combo_producto)
+        f_r.addRow(self.lbl_desc_producto)
         f_r.addRow("Período", self.combo_periodo)
+        f_r.addRow(self.chk_imagenes_serie)
         f_r.addRow("Salida", self.combo_salida)
+        f_r.addRow("Archivos", self.combo_archivos)
+        f_r.addRow(self.lbl_aviso_bandas)
+        f_r.setRowVisible(self.lbl_aviso_bandas, False)
         self._form_resto = f_r
         self._prod_previo = self.producto_actual()
         raiz.addWidget(caja_resto)
@@ -364,7 +394,7 @@ class PanelFormulario(QWidget):
         # Combos que se dimensionan por su ítem más largo (nombres de sensor) empujaban
         # la columna de etiquetas: se dimensionan por un largo mínimo y crecen con la tarjeta.
         for combo in (self.combo_dominio, self.combo_sensor, self.combo_comp, self.combo_salida,
-                      self.combo_producto, self.combo_periodo):
+                      self.combo_producto, self.combo_periodo, self.combo_archivos):
             combo.setSizeAdjustPolicy(
                 QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(16)
@@ -386,6 +416,7 @@ class PanelFormulario(QWidget):
         self.fecha_fin_2.dateChanged.connect(self._aplicar_limites_fechas)
         self.combo_periodo.currentIndexChanged.connect(self._aplicar_limites_fechas)
         self.combo_producto.currentIndexChanged.connect(self._on_producto)
+        self.cambiado.connect(self._actualizar_archivos)   # indices, salida, producto o casilla: visibilidad del combo
         self.btn_fuente_elev.toggled.connect(self._on_boton_fuente)
         # Antes del bucle de abajo: la FC cacheada debe estar al día cuando `cambiado` llega a receta_actual.
         self.selector_aoi.cambiado.connect(self._on_aoi_cambiado)
@@ -397,6 +428,7 @@ class PanelFormulario(QWidget):
             self.combo_comp.currentIndexChanged,
             self.spin_escala.valueChanged, self.combo_salida.currentIndexChanged,
             self.combo_producto.currentIndexChanged, self.combo_periodo.currentIndexChanged,
+            self.chk_imagenes_serie.toggled, self.combo_archivos.currentIndexChanged,
         ):
             sig.connect(self.cambiado)
         self._on_aoi_cambiado()
@@ -905,7 +937,8 @@ class PanelFormulario(QWidget):
             return
         prod = self.producto_actual()
         self._form_resto.setRowVisible(self.combo_periodo, prod is Producto.SERIE_TEMPORAL)
-        self.combo_salida.setEnabled(prod in (Producto.IMAGEN, Producto.COMPARACION))
+        self.lbl_desc_producto.setText(DESCRIPCION_PRODUCTO[prod])
+        self._actualizar_archivos()
         comparar = prod is Producto.COMPARACION
         if comparar and self._prod_previo is not Producto.COMPARACION and not self._cargando:
             self._fechas_por_defecto_comparacion()
@@ -917,6 +950,29 @@ class PanelFormulario(QWidget):
         for w in (self.fecha_inicio_2, self.fecha_fin_2):
             self._form_resto.setRowVisible(w, comparar)
         self._aplicar_limites_fechas()
+
+    def _archivos_aplica(self) -> bool:
+        """El combo Archivos (stack / separados) tiene sentido solo si la receta entrega imágenes con más de
+        una banda posible y la salida las escribe (descarga o Drive): varios índices, Comparación, o la
+        serie con imágenes. Se decide por el estado del formulario, no por la visibilidad del widget."""
+        prod = self.producto_actual()
+        if self.combo_salida.currentData() not in (Salida.DESCARGA.value, Salida.DRIVE.value):
+            return False
+        if prod is Producto.SERIE_TEMPORAL:
+            return self.chk_imagenes_serie.isChecked()
+        if prod is Producto.COMPARACION:
+            return True
+        return prod is Producto.IMAGEN and len(self.indices_seleccionados()) > 1
+
+    def _actualizar_archivos(self) -> None:
+        """Visibilidad de la casilla de imágenes de la serie y del combo Archivos, y habilitación de la
+        Salida (la serie la usa solo con imágenes). No emite `cambiado`."""
+        prod = self.producto_actual()
+        serie = prod is Producto.SERIE_TEMPORAL
+        self._form_resto.setRowVisible(self.chk_imagenes_serie, serie)
+        self.combo_salida.setEnabled(prod in (Producto.IMAGEN, Producto.COMPARACION)
+                                     or (serie and self.chk_imagenes_serie.isChecked()))
+        self._form_resto.setRowVisible(self.combo_archivos, self._archivos_aplica())
 
     def _poner_fechas(self, pares) -> None:
         """Set programático de fechas (sin señales: ni `cambiado` ni marca de "editada")."""
@@ -1141,19 +1197,30 @@ class PanelFormulario(QWidget):
     def actualizar_estimacion(self, receta: Receta | None) -> None:
         """Aviso vivo de tamaño bajo la escala (solo producto Imagen). La propiedad
         dinámica `nivel` (sin_area | ok | aviso | alerta) queda para que el estilo la pinte."""
-        if receta is None or receta.producto not in (Producto.IMAGEN, Producto.COMPARACION):
-            self._mostrar_aviso("", "")         # la estimación de descarga solo aplica a imagen y comparación
+        self._mostrar_aviso_bandas("")
+        imagenes_serie = receta is not None and receta.producto is Producto.SERIE_TEMPORAL and receta.imagenes_serie
+        if receta is None or not (receta.producto in (Producto.IMAGEN, Producto.COMPARACION) or imagenes_serie):
+            self._mostrar_aviso("", "")         # la estimación de descarga solo aplica a las imágenes
             return
         try:
             bbox = bbox_de(receta.geometria) if tiene_area(receta.geometria) else None
-            n_bandas = (len(bandas_comparacion(receta.indices))     # 3 por índice: antes, después, dif.
-                        if receta.producto is Producto.COMPARACION else len(receta.indices))
-            aviso = aviso_de_tamano(bbox, receta.escala, n_bandas=n_bandas,
-                                    descarga_directa=receta.salida == Salida.DESCARGA)
-        except Exception:  # noqa: BLE001 — geometría vacía/inválida: etiqueta vacía, nunca levanta
+            n_bandas = len(_img.bandas_receta(receta))      # comparación: 3 por índice; serie: índices x períodos
+            if imagenes_serie:
+                aviso = _img.aviso_tamano_imagenes_serie(bbox, receta.escala, n_bandas, receta.salida)
+            else:
+                aviso = aviso_de_tamano(bbox, receta.escala, n_bandas=n_bandas,
+                                        descarga_directa=receta.salida == Salida.DESCARGA)
+        except Exception:  # noqa: BLE001 — geometría vacía/inválida / demasiados períodos: etiqueta vacía, nunca levanta
             self._mostrar_aviso("", "")
             return
         self._mostrar_aviso(aviso.texto, aviso.nivel)
+        if receta.salida is not Salida.PREVIEW:
+            self._mostrar_aviso_bandas(_img.aviso_bandas(n_bandas))
+
+    def _mostrar_aviso_bandas(self, texto: str) -> None:
+        self.lbl_aviso_bandas.setText(texto)
+        self._form_resto.setRowVisible(self.lbl_aviso_bandas, bool(texto))
+        tema.marcar(self.lbl_aviso_bandas, "nivel", "aviso" if texto else "")
 
     def _mostrar_aviso(self, texto: str, nivel: str) -> None:
         self.lbl_estimacion.setText(texto)
@@ -1199,6 +1266,11 @@ class PanelFormulario(QWidget):
         if msg_fechas:
             self._error_receta = msg_fechas
             return None
+        if (self.producto_actual() is Producto.SERIE_TEMPORAL and self.chk_imagenes_serie.isChecked()
+                and self.combo_salida.currentData() == Salida.PREVIEW.value):
+            self._error_receta = ("Las imágenes de la serie se descargan o van a Drive: "
+                                  "elegí la salida Descarga o Drive (no Preview).")
+            return None
         return self._armar_receta(sen, geometria, tabla)
 
     def _armar_receta(self, sen, geometria: dict, tabla: bool) -> Receta:
@@ -1216,6 +1288,7 @@ class PanelFormulario(QWidget):
                 producto=self.producto_actual(),
                 features=self._features_aoi if tabla else None,
                 fuente=elev.FUENTE_ELEVACION,
+                archivos=self._archivos_actual(),
             )
         return Receta(
             indices=self.indices_seleccionados(),                 # strings, no objetos Indice; [0] = principal
@@ -1236,7 +1309,14 @@ class PanelFormulario(QWidget):
             features=self._features_aoi if tabla else None,
             fecha_inicio_2=(self.fecha_inicio_2.date().toString("yyyy-MM-dd") if comparar else None),
             fecha_fin_2=(self.fecha_fin_2.date().toString("yyyy-MM-dd") if comparar else None),
+            archivos=self._archivos_actual(),
+            imagenes_serie=(self.producto_actual() is Producto.SERIE_TEMPORAL
+                            and self.chk_imagenes_serie.isChecked()),
         )
+
+    def _archivos_actual(self) -> str:
+        """'separados' solo si el combo aplica a la receta actual; si no, 'stack' (el default)."""
+        return self.combo_archivos.currentData() if self._archivos_aplica() else "stack"
 
     def cargar_receta(self, cargada) -> list[str]:
         """Inverso de `receta_actual`: vuelca una `RecetaCargada` en los widgets y emite
@@ -1317,6 +1397,9 @@ class PanelFormulario(QWidget):
             else:
                 avisos.append(f"La salida '{r.salida.value}' no está disponible: se dejó la actual.")
             self.combo_producto.setCurrentIndex(idx_prod)   # _on_producto: período, salida y fechas "después"
+            self.chk_imagenes_serie.setChecked(r.imagenes_serie)
+            self.combo_archivos.setCurrentIndex(max(0, self.combo_archivos.findData(r.archivos)))
+            self._actualizar_archivos()
             self._aplicar_limites_fechas()
             if r.periodo is not None:
                 self.combo_periodo.setCurrentIndex(self.combo_periodo.findData(r.periodo))
@@ -1378,6 +1461,8 @@ class PanelFormulario(QWidget):
             else:
                 avisos.append(f"La salida '{r.salida.value}' no está disponible: se dejó la actual.")
             self.combo_producto.setCurrentIndex(self.combo_producto.findData(r.producto))
+            self.combo_archivos.setCurrentIndex(max(0, self.combo_archivos.findData(r.archivos)))
+            self._actualizar_archivos()
             self.spin_escala.setValue(r.escala)
             if self.spin_escala.value() != r.escala:
                 avisos.append(f"Escala {r.escala} m fuera de rango: se ajustó a {self.spin_escala.value()} m.")
