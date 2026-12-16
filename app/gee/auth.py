@@ -1,4 +1,6 @@
 """Onboarding OAuth + Cloud project + persistencia — F2 [decisión #2]."""
+from pathlib import Path
+
 import ee
 
 from . import config
@@ -15,6 +17,32 @@ def intentar_inicializar(project_id: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def reiniciar_sesion() -> None:
+    """Descarta el estado de ee.Initialize de este proceso (no toca archivos ni la nube)."""
+    try:
+        ee.Reset()
+    except Exception:
+        pass
+
+
+def ruta_credenciales() -> Path:
+    """Archivo donde la librería earthengine guarda el inicio de sesión de esta PC."""
+    return Path(ee.oauth.get_credentials_path())
+
+
+def hay_credenciales(ruta: Path | None = None) -> bool:
+    return Path(ruta or ruta_credenciales()).is_file()
+
+
+def cerrar_sesion_local(ruta: Path | None = None) -> bool:
+    """Borra el archivo de credenciales local. True si existía y se borró; nada en la nube."""
+    ruta = Path(ruta or ruta_credenciales())
+    if not ruta.is_file():
+        return False
+    ruta.unlink()
+    return True
 
 
 def autenticar_localhost() -> None:

@@ -181,6 +181,30 @@ class WorkerPreview(QRunnable):
             self.senales.finalizado.emit()
 
 
+class SenalesProject(QObject):
+    validado = Signal(str, bool)   # (project_id, se pudo inicializar Earth Engine con él)
+
+
+class WorkerValidarProject(QRunnable):
+    """Prueba un Cloud project con `intentar_inicializar` fuera del hilo de la UI.
+    No guarda nada: guardar es decisión de quien recibe `validado`."""
+
+    def __init__(self, project_id: str) -> None:
+        super().__init__()
+        self.project_id = project_id
+        self.senales = SenalesProject()
+
+    @Slot()
+    def run(self) -> None:
+        ok = False
+        try:
+            auth.reiniciar_sesion()
+            ok = auth.intentar_inicializar(self.project_id)
+        except Exception:  # noqa: BLE001 — cualquier fallo = no se pudo usar
+            ok = False
+        self.senales.validado.emit(self.project_id, bool(ok))
+
+
 class SenalesConteo(SenalesWorker):
     """Suma `error_gen(generacion, tipo, mensaje)` para conectar a un slot ligado (hilo GUI)."""
     error_gen = Signal(int, str, str)
