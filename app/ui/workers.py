@@ -198,8 +198,11 @@ class WorkerValidarProject(QRunnable):
     def run(self) -> None:
         ok = False
         try:
-            auth.reiniciar_sesion()
-            ok = auth.intentar_inicializar(self.project_id)
+            with _LOCK_SESION:
+                auth.reiniciar_sesion()
+                if not auth.hay_credenciales():
+                    auth.autenticar_localhost()   # sin inicio de sesión no se puede validar el ID
+                ok = auth.intentar_inicializar(self.project_id)
         except Exception:  # noqa: BLE001 — cualquier fallo = no se pudo usar
             ok = False
         self.senales.validado.emit(self.project_id, bool(ok))

@@ -178,3 +178,24 @@ def test_submenu_archivo_comparte_acciones(ventana):
     m = menus["Proyecto de Earth Engine"]
     assert ventana.encabezado.act_desvincular in m.actions()
     assert ventana.encabezado.act_configurar in m.actions()
+
+
+def test_validar_sin_credenciales_autentica_primero(qtbot, tmp_path, monkeypatch):
+    from app.ui.workers import WorkerValidarProject
+    cred = tmp_path / "sin_cred"
+    monkeypatch.setattr(auth, "ruta_credenciales", lambda: cred)
+    orden = []
+    monkeypatch.setattr(auth, "autenticar_localhost", lambda: (orden.append("auth"), cred.write_text("{}")))
+    monkeypatch.setattr(auth, "intentar_inicializar", lambda pid: orden.append("init") or True)
+    w = WorkerValidarProject("p")
+    res = []
+    w.senales.validado.connect(lambda p, ok: res.append(ok))
+    w.run()
+    assert orden == ["auth", "init"] and res == [True]
+
+
+def test_desvincular_durante_validacion_no_guarda(ventana):
+    ventana._token_validacion = ventana._token_project
+    ventana._olvidar_project()
+    ventana._on_project_validado("nuevo", True)
+    assert config.leer_project() is None

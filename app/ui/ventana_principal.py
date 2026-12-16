@@ -299,6 +299,9 @@ class VentanaPrincipal(QMainWindow):
         # Conteo de escenas (F4): debounce propio + token de generación (sin flag anti-solape):
         # cada lanzamiento incrementa `_gen_conteo` y se descarta toda respuesta con token viejo.
         self._gen_conteo = 0
+        self._validando_project = False
+        self._token_validacion = 0
+        self._token_project = 0   # invalida una validación de proyecto en vuelo
         self._umbral_conteo = 0
         self._debounce_conteo = QTimer(self)
         self._debounce_conteo.setSingleShot(True)
@@ -368,7 +371,7 @@ class VentanaPrincipal(QMainWindow):
         tema.marcar(self.lbl_preview, "estado", "")
 
     def _configurar_project(self) -> None:
-        if getattr(self, "_validando_project", False):
+        if self._validando_project:
             return
         actual = config.leer_project() or ""
         pid, ok = QInputDialog.getText(
@@ -377,6 +380,7 @@ class VentanaPrincipal(QMainWindow):
         if not ok or not pid or pid == actual:
             return
         self._validando_project = True
+        self._token_validacion = self._token_project
         self.encabezado.act_configurar.setEnabled(False)
         self.statusBar().showMessage(f"Verificando el proyecto {pid}…")
         worker = WorkerValidarProject(pid)
@@ -386,6 +390,8 @@ class VentanaPrincipal(QMainWindow):
     def _on_project_validado(self, pid: str, ok: bool) -> None:
         self._validando_project = False
         self.encabezado.act_configurar.setEnabled(True)
+        if self._token_validacion != self._token_project:
+            return      # desvinculó o cerró sesión mientras se validaba: no se guarda
         if not ok:
             self.statusBar().showMessage("No se cambió el proyecto.", 8000)
             QMessageBox.warning(
@@ -404,6 +410,7 @@ class VentanaPrincipal(QMainWindow):
         return r == QMessageBox.StandardButton.Yes
 
     def _olvidar_project(self) -> None:
+        self._token_project += 1
         config.olvidar_project()
         auth.reiniciar_sesion()
         self._limpiar_estado_proyecto()
