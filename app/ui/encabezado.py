@@ -7,11 +7,11 @@ Google. Las acciones son QAction compartidas (la ventana las reutiliza en Archiv
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolButton, QVBoxLayout, QWidget
 
-from app.gee import auth, config
+from app.gee import auth, config, uso
 from app.ui import tema
 
 
@@ -20,6 +20,25 @@ _MAX_ID_CHIP = 28
 
 def _id_corto(project: str) -> str:
     return project if len(project) <= _MAX_ID_CHIP else project[:_MAX_ID_CHIP - 1] + "…"
+
+
+TOOLTIP_USO = (
+    "Estimación del cómputo de Earth Engine que usó ESTA app este mes en este proyecto.\n"
+    "No cuenta los mosaicos del mapa, las descargas directas ni lo que uses fuera de la app.\n"
+    "150 h/mes es el límite del plan gratuito Community (se reinicia el día 1, hora del Pacífico).")
+
+
+def texto_uso(eecu_s: float) -> str:
+    """'Cómputo de este mes: ~X h de 150 (aprox.)'; por debajo de 0,01 h se muestra en segundos."""
+    horas = eecu_s / 3600.0
+    cuota = f"{uso.CUOTA_HORAS_COMMUNITY:g}"
+    if horas < 0.01:
+        return f"Cómputo de este mes: ~{eecu_s:.0f} s de {cuota} h (aprox.)"
+    return f"Cómputo de este mes: ~{horas:.2f} h de {cuota} (aprox.)"
+
+
+def url_uso_cloud(project: str) -> str:
+    return f"https://console.cloud.google.com/earth-engine/quotas?project={project}"
 
 
 class Encabezado(QWidget):
@@ -51,7 +70,16 @@ class Encabezado(QWidget):
         self.act_configurar = QAction("Configurar proyecto…", self)
         self.act_desvincular = QAction("Desvincular proyecto", self)
         self.act_cerrar_sesion = QAction("Cerrar sesión de Google en esta PC…", self)
+        self.act_uso = QAction("", self)    # línea informativa, no clickeable
+        self.act_uso.setEnabled(False)
+        self.act_uso.setToolTip(TOOLTIP_USO)
+        self.act_ver_uso = QAction("Ver uso en Google Cloud…", self)
+        self.act_ver_uso.triggered.connect(self._abrir_uso_cloud)
         self.menu_proyecto = QMenu(self)
+        self.menu_proyecto.setToolTipsVisible(True)
+        self.menu_proyecto.addAction(self.act_uso)
+        self.menu_proyecto.addAction(self.act_ver_uso)
+        self.menu_proyecto.addSeparator()
         self.menu_proyecto.addAction(self.act_configurar)
         self.menu_proyecto.addAction(self.act_desvincular)
         self.menu_proyecto.addSeparator()
@@ -82,8 +110,17 @@ class Encabezado(QWidget):
             tema.marcar(self.chip_ee, "estado", "pendiente")
             self.act_configurar.setText("Configurar proyecto…")
         self.act_desvincular.setVisible(bool(project))
+        self.act_uso.setVisible(bool(project))
+        self.act_ver_uso.setVisible(bool(project))
+        if project:
+            self.act_uso.setText(texto_uso(uso.uso_mes(project)[0]))
         try:
             hay_cred = auth.hay_credenciales()
         except Exception:  # noqa: BLE001 — sin librería/ruta: sin esa opción
             hay_cred = False
         self.act_cerrar_sesion.setVisible(hay_cred)
+
+    def _abrir_uso_cloud(self) -> None:
+        project = config.leer_project()
+        if project:
+            QDesktopServices.openUrl(QUrl(url_uso_cloud(project)))

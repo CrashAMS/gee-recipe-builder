@@ -68,6 +68,7 @@ class ProgresoExport:
     mensaje_error: str | None     # error_message si FAILED
     task_id: str | None
     uris_destino: tuple[str, ...] = ()  # destination_uris (link a Drive al completar)
+    eecu_s: float | None = None   # batch_eecu_usage_seconds (solo si GEE lo informa; opcional)
 
     @property
     def terminal(self) -> bool:
@@ -125,12 +126,17 @@ def configs_por_banda(cfg: ConfigExport, bandas) -> list[tuple[str, ConfigExport
 def interpretar_estado(status: dict) -> ProgresoExport:
     """Traduce el dict de task.status() a ProgresoExport. Función pura."""
     crudo = status.get("state", "UNSUBMITTED")
+    try:
+        eecu = float(status["batch_eecu_usage_seconds"]) if status.get("batch_eecu_usage_seconds") is not None else None
+    except (TypeError, ValueError):
+        eecu = None
     return ProgresoExport(
         estado=_MAPA_ESTADOS.get(crudo, EstadoExport.PENDIENTE),
         crudo=crudo,
         mensaje_error=status.get("error_message"),
         task_id=status.get("id"),
         uris_destino=tuple(status.get("destination_uris") or ()),
+        eecu_s=eecu,
     )
 
 
