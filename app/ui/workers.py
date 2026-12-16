@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import threading
 import uuid
 from pathlib import Path
@@ -13,7 +14,7 @@ from app.dominio.errores import DominioError, FiltroNubesNoDisponible
 from app.dominio.periodos import periodos
 from app.dominio.serie_csv import FilaSerie
 from app.dominio.receta import Producto, Receta, bandas_comparacion
-from app.gee import auth, config, ejecutor
+from app.gee import auth, config, ejecutor, uso
 from app.gee.auth import ErrorAuthGEE
 from app.gee.errores import ErrorEjecucionGEE
 from app.gee.exportador import ConfigExport, ConfigExportTabla, ExportadorGEE, es_error_de_cuota
@@ -59,6 +60,15 @@ def solicitud_desde_receta(receta: Receta) -> "ejecutor.SolicitudEjecucion":
 _LOCK_SESION = threading.Lock()
 
 
+def _medido(run):
+    """Decorador de `run`: mide el cómputo EE de todo el cuerpo (contador aproximado, nunca falla)."""
+    @functools.wraps(run)
+    def envuelto(self):
+        with uso.medir():
+            return run(self)
+    return envuelto
+
+
 class SinSesionSilenciosa(Exception):
     """Disparo automático (no interactivo) sin sesión GEE: terminar sin OAuth ni diálogo."""
 
@@ -94,6 +104,7 @@ class WorkerDescarga(QRunnable):
         self.senales = SenalesWorker()
 
     @Slot()
+    @_medido
     def run(self) -> None:
         try:
             _sesion(self.project_id)   # Initialize primero; browser solo la 1ª vez
@@ -130,6 +141,7 @@ class WorkerPreview(QRunnable):
         self.senales = SenalesWorker()
 
     @Slot()
+    @_medido
     def run(self) -> None:
         try:
             from app.mapa.preview import VIS_PARAMS_DEFAULT, es_banda_diferencia, url_tiles_para
@@ -233,6 +245,7 @@ class WorkerConteo(QRunnable):
         self.senales.error_gen.emit(self.generacion, tipo, mensaje)
 
     @Slot()
+    @_medido
     def run(self) -> None:
         try:
             _sesion(self.project_id, self.interactivo)
@@ -273,6 +286,7 @@ class WorkerConstruirImagenExport(QRunnable):
         self.senales = SenalesWorker()
 
     @Slot()
+    @_medido
     def run(self) -> None:
         try:
             _sesion(self.project_id)
@@ -447,6 +461,8 @@ class PollerTask(QRunnable):
                 if prog is None:   # detenido durante la espera de un reintento
                     return
                 self.senales.progreso.emit(self.task_id, prog)
+                if prog.ok and prog.eecu_s:   # contador aproximado: dedupe por id de tarea
+                    uso.sumar_tarea(self.project_id or config.leer_project(), self.task_id, prog.eecu_s)
                 if prog.terminal:
                     return
                 self._dormir_interrumpible(self._intervalo_ms)
@@ -491,6 +507,7 @@ class WorkerSerieTemporal(QRunnable):
         return self._terminado.is_set()
 
     @Slot()
+    @_medido
     def run(self) -> None:
         filas: list[FilaSerie] = []
         try:
@@ -543,6 +560,7 @@ class WorkerTabla(QRunnable):
         self.senales = SenalesWorker()
 
     @Slot()
+    @_medido
     def run(self) -> None:
         try:
             r = self.receta
