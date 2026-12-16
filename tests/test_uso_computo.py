@@ -145,3 +145,9 @@ def test_texto_uso_en_segundos_si_es_poco():
     from app.ui.encabezado import texto_uso
     assert texto_uso(12.0) == "Cómputo de este mes: ~12 s de 150 h (aprox.)"
     assert texto_uso(0.0) == "Cómputo de este mes: ~0 s de 150 h (aprox.)"
+
+
+def test_sumar_eecu_acepta_sufijos_y_notacion_cientifica():
+    from app.gee.uso import sumar_eecu
+    texto = " EECU·s PeakMem Count  Description\n  1.5k  12k  95  a\n  2e-3  6.8k  16  b\n   -  141k  2  c\n"
+    assert abs(sumar_eecu(texto) - 1500.002) < 1e-9

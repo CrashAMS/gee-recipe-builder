@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -26,7 +25,20 @@ from app.gee import config
 
 CUOTA_HORAS_COMMUNITY = 150.0  # plan noncommercial Community, por mes
 _LOCK = threading.Lock()
-_NUM = re.compile(r"^\d+(?:\.\d+)?$")
+
+
+_SUFIJOS = {"k": 1e3, "M": 1e6, "G": 1e9}
+
+
+def _valor_eecu(celda: str) -> float:
+    """'0.013' -> 0.013; '1.2k' -> 1200 (la tabla abrevia como en PeakMem); '-' u otra cosa -> 0."""
+    mult = _SUFIJOS.get(celda[-1:], 1.0)
+    num = celda[:-1] if mult != 1.0 else celda
+    try:
+        v = float(num) * mult
+    except ValueError:
+        return 0.0
+    return v if v == v and v >= 0 else 0.0
 
 
 def sumar_eecu(texto_perfil) -> float:
@@ -40,8 +52,8 @@ def sumar_eecu(texto_perfil) -> float:
     total = 0.0
     for linea in lineas[1:]:
         partes = linea.split()
-        if partes and _NUM.match(partes[0]):
-            total += float(partes[0])
+        if partes:
+            total += _valor_eecu(partes[0])
     return total
 
 
