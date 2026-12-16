@@ -66,6 +66,20 @@ def guardar_project(project_id: str) -> None:
     ruta.write_text(json.dumps(datos, indent=2), encoding="utf-8")
 
 
+def olvidar_project() -> None:
+    """Borra solo la clave `project` del json (conserva las demás). No toca nada en Google."""
+    ruta = _ruta_config()
+    if not ruta.exists():
+        return
+    try:
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return
+    if isinstance(datos, dict) and "project" in datos:
+        del datos["project"]
+        escribir_json_atomico(ruta, datos)
+
+
 def hay_project_configurado() -> bool:
     """Para que la UI (F3a) decida si mostrar el onboarding de project ANTES
     de llamar a `auth.asegurar_sesion` (que si no hay project, levanta `ErrorAuthGEE`)."""

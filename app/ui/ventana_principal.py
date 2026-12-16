@@ -19,7 +19,7 @@ from app.dominio import avisos, catalogo, salida_imagenes, tabla_poligonos
 from app.dominio.catalogo import elevacion
 from app.dominio.receta import Producto, Salida, bandas_comparacion, nombre_bandas
 from app.dominio.receta_json import a_json, desde_json
-from app.gee import config
+from app.gee import auth, config
 from app.gee.exportador import ConfigExportTabla
 from app.mapa.preview import (
     PALETAS, es_banda_diferencia, etiqueta_paleta, indice_de_banda_comparacion, paleta_diferencia,
@@ -36,7 +36,7 @@ from app.ui.panel_formulario import PanelFormulario
 from app.ui.visor_script import VisorScript
 from app.ui.workers import (
     WorkerConstruirImagenExport, WorkerConteo, WorkerDescarga, WorkerPreview, WorkerSerieTemporal,
-    WorkerTabla,
+    WorkerTabla, WorkerValidarProject,
 )
 
 # Debounce del auto-refresh de preview al cambiar la receta (decisión #6 F3b):
@@ -80,6 +80,8 @@ _TEXTO_COMPARACION = {
     Salida.PREVIEW: "Ejecutalo por mí  ·  comparación en el mapa",
 }
 _TEXTO_PREVIEW_INICIAL = "Completá la receta y refrescá para ver el índice sobre el mapa."
+_TEXTO_PROJECT = ("GEE requiere un Cloud project (gratis para uso no comercial).\n"
+                  "Registrate en code.earthengine.google.com/register y pegá acá el project ID:")
 _MENSAJE_LISTO = "Listo. Armá la receta: el script se actualiza en vivo."
 
 
@@ -297,6 +299,9 @@ class VentanaPrincipal(QMainWindow):
         # Conteo de escenas (F4): debounce propio + token de generación (sin flag anti-solape):
         # cada lanzamiento incrementa `_gen_conteo` y se descarta toda respuesta con token viejo.
         self._gen_conteo = 0
+        self._validando_project = False
+        self._token_validacion = 0
+        self._token_project = 0   # invalida una validación de proyecto en vuelo
         self._umbral_conteo = 0
         self._debounce_conteo = QTimer(self)
         self._debounce_conteo.setSingleShot(True)
@@ -336,13 +341,113 @@ class VentanaPrincipal(QMainWindow):
         """Onboarding del Cloud project (decisión #11). Devuelve True si quedó uno guardado."""
         pid, ok = QInputDialog.getText(
             self, "Google Cloud project",
-            "GEE requiere un Cloud project (gratis para uso no comercial).\n"
-            "Registrate en code.earthengine.google.com/register y pegá acá el project ID:")
+            _TEXTO_PROJECT)
         if not ok or not pid.strip():
             return False
         config.guardar_project(pid.strip())
         self.encabezado.actualizar()
         return True
+
+    # ---- Proyecto de Earth Engine: cambiar / desvincular / cerrar sesión ----
+
+    def _conectar_acciones_project(self) -> None:
+        enc = self.encabezado
+        enc.act_configurar.triggered.connect(self._configurar_project)
+        enc.act_desvincular.triggered.connect(self._desvincular_project)
+        enc.act_cerrar_sesion.triggered.connect(self._cerrar_sesion_google)
+
+    def _limpiar_estado_proyecto(self) -> None:
+        """Lo que dependía del proyecto anterior: preview del mapa, conteo y preview en vuelo."""
+        self._mapa.limpiar_preview()
+        self._ultimo_resultado = None
+        self._gen_conteo += 1
+        self.form.lbl_conteo.setText("")
+        tema.marcar(self.form.lbl_conteo, "nivel", "")
+        if self._preview_en_curso:      # su resultado es del proyecto viejo: se descarta
+            self._preview_pendiente = True
+            self._pendiente_interactivo = False
+        self.lbl_preview.setText(_TEXTO_PREVIEW_INICIAL)
+        self.lbl_preview.setToolTip("")
+        tema.marcar(self.lbl_preview, "estado", "")
+
+    def _configurar_project(self) -> None:
+        if self._validando_project:
+            return
+        actual = config.leer_project() or ""
+        pid, ok = QInputDialog.getText(
+            self, "Proyecto de Earth Engine", _TEXTO_PROJECT, text=actual)
+        pid = pid.strip()
+        if not ok or not pid or pid == actual:
+            return
+        self._validando_project = True
+        self._token_validacion = self._token_project
+        self.encabezado.act_configurar.setEnabled(False)
+        self.statusBar().showMessage(f"Verificando el proyecto {pid}…")
+        worker = WorkerValidarProject(pid)
+        worker.senales.validado.connect(self._on_project_validado)
+        self.pool.start(worker)
+
+    def _on_project_validado(self, pid: str, ok: bool) -> None:
+        self._validando_project = False
+        self.encabezado.act_configurar.setEnabled(True)
+        if self._token_validacion != self._token_project:
+            return      # desvinculó o cerró sesión mientras se validaba: no se guarda
+        if not ok:
+            self.statusBar().showMessage("No se cambió el proyecto.", 8000)
+            QMessageBox.warning(
+                self, "Proyecto de Earth Engine",
+                f"No se pudo usar {pid}: revisá el ID y que tenga Earth Engine habilitado.")
+            return
+        config.guardar_project(pid)
+        self._limpiar_estado_proyecto()
+        self.encabezado.actualizar()
+        self.statusBar().showMessage(f"Proyecto de Earth Engine: {pid}.", 8000)
+
+    def _confirmar(self, titulo: str, texto: str) -> bool:
+        r = QMessageBox.question(self, titulo, texto,
+                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                 QMessageBox.StandardButton.No)
+        return r == QMessageBox.StandardButton.Yes
+
+    def _olvidar_project(self) -> None:
+        self._token_project += 1
+        config.olvidar_project()
+        auth.reiniciar_sesion()
+        self._limpiar_estado_proyecto()
+        self.encabezado.actualizar()
+
+    def _desvincular_project(self) -> None:
+        actual = config.leer_project()
+        if not actual:
+            return
+        if not self._confirmar(
+                "Desvincular proyecto",
+                f"La app va a olvidar el proyecto {actual}. Tu proyecto en Google no se borra "
+                "ni cambia; la próxima vez que calcules te lo pide de nuevo."):
+            return
+        self._olvidar_project()
+        self.statusBar().showMessage("Proyecto desvinculado.", 8000)
+
+    def _cerrar_sesion_google(self) -> None:
+        if not auth.hay_credenciales():
+            self.encabezado.actualizar()
+            return
+        if not self._confirmar(
+                "Cerrar sesión de Google",
+                "Borra el inicio de sesión de Earth Engine guardado en esta PC. Otras "
+                "herramientas que usen Earth Engine en esta PC (Python, geemap, la línea de "
+                "comandos) también van a pedir iniciar sesión de nuevo.\n\n"
+                "También se desvincula el proyecto. Nada cambia en la nube. ¿Continuar?"):
+            return
+        try:
+            auth.cerrar_sesion_local()
+        except OSError as e:
+            QMessageBox.warning(self, "Cerrar sesión de Google",
+                                f"No se pudo borrar el archivo de credenciales: {e}")
+            self.encabezado.actualizar()
+            return
+        self._olvidar_project()
+        self.statusBar().showMessage("Sesión de Google cerrada en esta PC.", 8000)
 
     def _armar_menu(self) -> None:
         menu = self.menuBar().addMenu("&Archivo")
@@ -354,6 +459,13 @@ class VentanaPrincipal(QMainWindow):
         act_abrir.triggered.connect(self._abrir_receta)
         self._menu_recientes = menu.addMenu("Recientes")
         self._menu_recientes.aboutToShow.connect(self._rebuild_recientes)
+        menu_ee = menu.addMenu("Proyecto de Earth Engine")
+        menu_ee.addAction(self.encabezado.act_configurar)
+        menu_ee.addAction(self.encabezado.act_desvincular)
+        menu_ee.addSeparator()
+        menu_ee.addAction(self.encabezado.act_cerrar_sesion)
+        menu_ee.aboutToShow.connect(self.encabezado.actualizar)
+        self._conectar_acciones_project()
         menu_ver = self.menuBar().addMenu("&Ver")
         menu_ver.addAction(self.panel_exports.toggleViewAction())
 

@@ -201,10 +201,12 @@ QLabel#tituloApp {{ font-size: 15pt; font-weight: 600; color: {TEXTO}; }}
 QLabel#subtituloApp {{ color: {TEXTO_SECUNDARIO}; }}
 QLabel#marcaApp {{ background: {ACENTO}; color: {TEXTO_SOBRE_ACENTO}; border-radius: 8px;
                    font-weight: 700; font-size: 11pt; }}
-QLabel#chipEE {{ border-radius: 12px; padding: 4px 12px; font-size: 9pt;
-                 border: 1px solid {BORDE_FUERTE}; color: {TEXTO_SECUNDARIO}; }}
-QLabel#chipEE[estado="ok"] {{ color: {ACENTO}; border-color: {ACENTO}; }}
-QLabel#chipEE[estado="pendiente"] {{ color: {ADVERTENCIA}; border-color: {ADVERTENCIA}; }}
+QToolButton#chipEE {{ border-radius: 12px; padding: 4px 12px; font-size: 9pt;
+                 border: 1px solid {BORDE_FUERTE}; color: {TEXTO_SECUNDARIO}; background: transparent; }}
+QToolButton#chipEE::menu-indicator {{ image: none; width: 0px; }}
+QToolButton#chipEE:hover {{ background: {SUPERFICIE_ALTA}; }}
+QToolButton#chipEE[estado="ok"] {{ color: {ACENTO}; border-color: {ACENTO}; }}
+QToolButton#chipEE[estado="pendiente"] {{ color: {ADVERTENCIA}; border-color: {ADVERTENCIA}; }}
 
 /* ---- Columnas y tarjetas ---- */
 QScrollArea#columnaForm {{ background: {FONDO}; border: none; }}
