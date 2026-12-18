@@ -138,7 +138,7 @@ def test_menu_muestra_uso_url_y_sin_proyecto(qtbot, monkeypatch):
     abiertas = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda u: abiertas.append(u.toString()) or True)
     enc.act_ver_uso.trigger()
-    assert abiertas == ["https://console.cloud.google.com/earth-engine/quotas?project=mi-proyecto"]
+    assert abiertas == ["https://console.cloud.google.com/iam-admin/quotas/list?service=earthengine.googleapis.com&project=mi-proyecto"]
 
 
 def test_texto_uso_en_segundos_si_es_poco():

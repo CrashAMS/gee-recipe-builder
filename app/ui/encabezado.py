@@ -38,7 +38,7 @@ def texto_uso(eecu_s: float) -> str:
 
 
 def url_uso_cloud(project: str) -> str:
-    return f"https://console.cloud.google.com/earth-engine/quotas?project={project}"
+    return f"https://console.cloud.google.com/iam-admin/quotas/list?service=earthengine.googleapis.com&project={project}"
 
 
 class Encabezado(QWidget):
