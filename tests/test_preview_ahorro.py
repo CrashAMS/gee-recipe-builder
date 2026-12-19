@@ -122,3 +122,12 @@ def test_image_overlay_con_los_bounds_del_aoi():
     assert "[[-35.0, -59.0], [-34.0, -58.0]]" in js        # [[sur, oeste], [norte, este]]
     mapa_js = (__import__("pathlib").Path(__file__).parents[1] / "app/mapa/assets/mapa.js").read_text(encoding="utf-8")
     assert "L.imageOverlay(" in mapa_js and "L.tileLayer(urlFormat" not in mapa_js
+
+
+def test_cambio_durante_el_calculo_sigue_desactualizada(ventana, lanzados):
+    _bbox(ventana)
+    ventana.btn_preview.click()
+    ventana.combo_paleta.setCurrentIndex(ventana.combo_paleta.findData("agua"))   # cambia en vuelo
+    ventana._on_preview_ok(PreviewResultado(b"x", (0, 0, 1, 1), {"min": 0, "max": 1, "palette": ["w"]}, True))
+    ventana._on_preview_fin()
+    assert ventana._preview_desactualizada and not ventana.lbl_desactualizada.isHidden()

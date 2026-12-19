@@ -40,7 +40,7 @@ from app.ui.workers import (
 )
 
 # Debounce del conteo de escenas al cambiar la receta (el preview ya no se auto-refresca: es manual).
-_DEBOUNCE_PREVIEW_MS = 800
+_DEBOUNCE_CONTEO_MS = 800
 # Opacidad inicial de la capa del preview (%). Duplicada a propósito en mapa.js (`opacidadPreview`).
 _OPACIDAD_PREVIEW_DEFAULT = 85
 # PERF-3: con una FeatureCollection grande embebida (tabla por polígono) compilar y pintar
@@ -330,7 +330,7 @@ class VentanaPrincipal(QMainWindow):
         self._umbral_conteo = 0
         self._debounce_conteo = QTimer(self)
         self._debounce_conteo.setSingleShot(True)
-        self._debounce_conteo.setInterval(_DEBOUNCE_PREVIEW_MS)
+        self._debounce_conteo.setInterval(_DEBOUNCE_CONTEO_MS)
         self._debounce_conteo.timeout.connect(self._lanzar_conteo)
         self.form.cambiado.connect(self._debounce_conteo.start)
         self.combo_paleta.currentIndexChanged.connect(self._on_paleta_cambiada)
@@ -1034,6 +1034,7 @@ class VentanaPrincipal(QMainWindow):
         self._preview_en_curso = True
         self._preview_resuelto = False
         self._preview_descartar = False
+        self._preview_desactualizada = False   # lo que cambie mientras calcula vuelve a marcarla
         self._banda_en_vuelo = self._banda_preview()   # la leyenda titula la banda calculada
         self.btn_preview.setEnabled(False)
         self.btn_preview.setText("Generando…")
@@ -1112,7 +1113,6 @@ class VentanaPrincipal(QMainWindow):
             sp.blockSignals(True)
             sp.setValue(float(resultado.vis[clave]))
             sp.blockSignals(False)
-        self._preview_desactualizada = False
         eecu = getattr(resultado, "eecu_s", None)
         self.lbl_costo.setText(f"Última actualización: ~{eecu:.2f} s de cómputo" if eecu is not None else "")
         if self.form.producto_actual() is Producto.SERIE_TEMPORAL:
