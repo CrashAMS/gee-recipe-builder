@@ -7,7 +7,7 @@ Google. Las acciones son QAction compartidas (la ventana las reutiliza en Archiv
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolButton, QVBoxLayout, QWidget
 
@@ -42,6 +42,10 @@ def url_uso_cloud(project: str) -> str:
 
 
 class Encabezado(QWidget):
+    # Emitida al final de cada `actualizar()`: la ventana resincroniza lo que depende de
+    # tener un project configurado (p. ej. el aviso "sin cuenta" del visor).
+    proyecto_actualizado = Signal()
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("encabezado")
@@ -119,6 +123,7 @@ class Encabezado(QWidget):
         except Exception:  # noqa: BLE001 — sin librería/ruta: sin esa opción
             hay_cred = False
         self.act_cerrar_sesion.setVisible(hay_cred)
+        self.proyecto_actualizado.emit()
 
     def _abrir_uso_cloud(self) -> None:
         project = config.leer_project()

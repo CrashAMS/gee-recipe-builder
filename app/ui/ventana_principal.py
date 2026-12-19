@@ -267,6 +267,9 @@ class VentanaPrincipal(QMainWindow):
         splitter.setStretchFactor(2, 39)
 
         self.encabezado = Encabezado()
+        # Aviso "sin cuenta" del visor: se resincroniza cada vez que el encabezado relee el project.
+        self.encabezado.proyecto_actualizado.connect(self._sincronizar_aviso_cuenta)
+        self._sincronizar_aviso_cuenta()
         raiz = QWidget()
         raiz.setObjectName("raiz")
         lay_raiz = QVBoxLayout(raiz)
@@ -365,6 +368,10 @@ class VentanaPrincipal(QMainWindow):
         if not self.btn_ejecutar.isEnabled():
             return
         self.btn_ejecutar.setText(self._texto_ejecutar())
+
+    def _sincronizar_aviso_cuenta(self) -> None:
+        """Sin project configurado el visor aclara que el script se arma y copia igual."""
+        self.visor.mostrar_aviso_sin_cuenta(not config.hay_project_configurado())
 
     def _pedir_project(self) -> bool:
         """Onboarding del Cloud project (decisión #11). Devuelve True si quedó uno guardado."""

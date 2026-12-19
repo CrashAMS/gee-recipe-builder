@@ -1,88 +1,135 @@
 # gee-recipe-builder
 
-> Build complete **Google Earth Engine** recipes from a guided form — no scripting required.
+> Desktop app that builds Google Earth Engine recipes from a guided form and generates the script for you (JavaScript or Python).
+> The interface and the documentation are in Spanish.
 
-**gee-recipe-builder** is a desktop app that lets you build a full Earth Engine
-recipe (spectral index → sensor → area of interest → date range → cloud mask →
-composite → output) from an *index-first* form. It always shows you the
-generated GEE script (JavaScript **or** Python, toggleable) and can optionally
-run it for you — producing a GeoTIFF on disk, an export to Google Drive, or a
-live preview on the map.
+**gee-recipe-builder** es una app de escritorio que arma una receta completa de
+**Google Earth Engine** a partir de un formulario guiado: índice espectral →
+sensor → zona de estudio → fechas → máscara de nubes → composición → salida.
+Siempre te muestra el script generado (JavaScript **o** Python, a elección) y,
+si querés, lo ejecuta por vos.
 
-Earth Engine is powerful, but most of it is locked behind code. This tool aims
-to open it up for people who know *what* they want to measure but not *how* to
-write the script for it — agronomists, ecologists, students, anyone doing
-remote sensing.
+Earth Engine es muy potente, pero casi todo está detrás de código. Esta
+herramienta busca abrirlo a quienes saben *qué* quieren medir pero no *cómo*
+escribirlo: agrónomos, ecólogos, biólogos, estudiantes, cualquiera que trabaje
+con teledetección.
 
-> ⚠️ **Status: early / alpha.** This is a first version, built solo, and there's
-> still road ahead. The core works end-to-end; some features are still in
-> progress (see [Status](#status)).
+> **Estado:** versión temprana, hecha por una sola persona. El flujo principal
+> funciona de punta a punta, pero todavía falta camino (ver [Estado](#estado)).
 
----
+![Demo: elegir un índice, dibujar la zona, ver la vista previa y pasar el script a Python](docs/demo.gif)
 
-![NDVI preview over farmland east of Pergamino (Sentinel-2, Dec 2023 – Jan 2024)](docs/screenshot.png)
+![Vista previa de NDVI sobre campos al este de Pergamino (Sentinel-2, dic 2023 – ene 2024)](docs/screenshot.png)
 
-![Monthly NDVI time series for the same area (Jul 2023 – Jun 2024)](docs/screenshot-serie.png)
+![Serie temporal mensual de NDVI para la misma zona (jul 2023 – jun 2024)](docs/screenshot-serie.png)
 
-## What it does
+## Dos niveles de uso
 
-- **Index-first workflow** — pick a spectral index, and the app tells you which
-  sensors support it (derived from the bands each index needs vs. the bands each
-  sensor provides).
-- **Any index in the catalog** — vendored
-  [awesome-spectral-indices](https://github.com/awesome-spectral-indices/awesome-spectral-indices)
-  catalog, including kernel indices (kNDVI, kEVI, …).
-- **Any optical sensor** supported by [eemont](https://github.com/davemlz/eemont)
-  (Sentinel-2, Landsat 4–9, MODIS families).
-- **Find indices fast** — search by acronym or name, filter by application
-  domain, and combine several indices in one recipe (one multiband output).
-- **Elevation mode** — switch to a DEM recipe (Copernicus GLO-30 or SRTM, 30 m)
-  with elevation, slope, aspect and hillshade as bands; no dates or cloud mask.
-- **Flexible area of interest** — load a shapefile (`.shp`/`.zip`), a GeoJSON,
-  draw it on the map, or type a bounding box. Projected or malformed files are
-  caught on load with a clear message.
-- **Three products** — a single composite image, a **time series** (mean over
-  the area per period, with chart and CSV export), or a **per-polygon
-  statistics table** (local CSV or Drive).
-- **Before / after comparison** — compare two periods (e.g. before and after a fire)
-  and get each index for both plus the difference (dNBR with the standard
-  burn convention), with a diverging palette centered on 0.
-- **Readable preview** — percentile-stretched palettes, a legend with the real
-  value range, manual range and opacity controls, satellite basemap.
-- **No surprises before running** — live size estimate (pixels/MB, suggests
-  Drive when a direct download would be too big), live scene count, and an
-  early, actionable error when the date range has no usable images.
-- **Live script viewer** — see the generated JavaScript/Python update as you
-  build the recipe, with a toggle between dialects. Copy it into the Code Editor,
-  or let the app run it.
-- **Run it for you** — synchronous download of a real `.tif` to disk, async
-  export to Google Drive / Cloud Storage, or a live preview layer on the
-  built-in interactive map.
+1. **Sin cuenta de Earth Engine.** Armás la receta en el formulario y te llevás
+   el script comentado, en JavaScript o Python, para pegarlo en el
+   [Code Editor](https://code.earthengine.google.com/) o correrlo vos.
+2. **Con cuenta de Earth Engine y un proyecto de Google Cloud.** Además, la app
+   ejecuta la receta por vos: vista previa en el mapa, descarga de GeoTIFF,
+   export a Drive, serie temporal y tabla por polígono.
 
-## Status
+Para ser honestos: para obtener un resultado real (una imagen, un número) hace
+falta una cuenta de Earth Engine en algún lado; el Code Editor también la pide.
+Sin cuenta, la app sirve para armar la receta, entender qué hace cada paso y
+copiar el script.
 
-| Capability | State |
+## Qué hace
+
+- **Primero el índice** — elegís un índice espectral y la app te dice qué
+  sensores lo soportan (según las bandas que necesita el índice y las que
+  ofrece cada sensor).
+- **Cualquier índice del catálogo** — usa el catálogo vendorizado de
+  [awesome-spectral-indices](https://github.com/awesome-spectral-indices/awesome-spectral-indices),
+  incluidos los índices con kernel (kNDVI, kEVI, …).
+- **Cualquier sensor óptico** soportado por [eemont](https://github.com/davemlz/eemont)
+  (familias Sentinel-2, Landsat 4–9 y MODIS).
+- **Encontrar índices rápido** — búsqueda por sigla o nombre, filtro por área de
+  aplicación y combinación de varios índices en una misma receta (una salida
+  multibanda).
+- **Modo elevación** — receta de DEM (Copernicus GLO-30 o SRTM, 30 m) con
+  elevación, pendiente, orientación y sombreado como bandas; sin fechas ni
+  máscara de nubes.
+- **Zona de estudio flexible** — cargás un shapefile (`.shp`/`.zip`) o un
+  GeoJSON, la dibujás en el mapa o escribís un rectángulo. Los archivos
+  proyectados o mal formados se detectan al cargar, con un mensaje claro.
+- **Tres productos** — una imagen compuesta, una **serie temporal** (promedio
+  sobre la zona por período, con gráfico y exportación a CSV) o una **tabla de
+  estadísticas por polígono** (CSV local o Drive).
+- **Comparación antes / después** — comparás dos períodos (por ejemplo, antes y
+  después de un incendio) y obtenés cada índice en ambos más la diferencia
+  (dNBR con la convención estándar de severidad de quemado), con una paleta
+  divergente centrada en 0.
+- **Vista previa legible** — paletas con estiramiento por percentiles, leyenda
+  con el rango real de valores, control manual de rango y opacidad, y mapa base
+  satelital.
+- **Sin sorpresas antes de ejecutar** — estimación del tamaño (píxeles/MB, con
+  sugerencia de usar Drive si la descarga directa sería muy grande), conteo de
+  escenas y un error temprano y accionable cuando el rango de fechas no tiene
+  imágenes utilizables.
+- **Visor de script en vivo** — el JavaScript/Python generado se actualiza
+  mientras armás la receta, con un selector entre los dos lenguajes. Lo copiás
+  al Code Editor o dejás que la app lo ejecute.
+- **Ejecución por vos** (nivel 2) — descarga síncrona de un `.tif` real al
+  disco, export asíncrono a Google Drive / Cloud Storage, o una capa de vista
+  previa sobre el mapa interactivo integrado.
+
+### Vista previa y cuota de cómputo
+
+La vista previa **no es en vivo**: se actualiza a mano con el botón
+**«Actualizar vista previa»**. Cada actualización usa cómputo de tu cuota de
+Earth Engine (más con períodos largos o áreas grandes), así que se puede
+**desactivar** con la casilla «Vista previa»; desactivada, no hace ninguna
+llamada a Earth Engine.
+
+En el menú del proyecto (el chip de Earth Engine del encabezado) hay un
+**contador aproximado de cómputo del mes** y un acceso a la página de cuotas de
+Earth Engine en Google Cloud. Tras cada actualización de la vista previa se
+muestra además el cómputo aproximado de esa vez. Los valores son estimaciones,
+no la facturación oficial.
+
+## Estado
+
+| Capacidad | Estado |
 |---|---|
-| Domain core (index→sensor resolution, AOI parsing, JS/Python recipe compilation) | ✅ Done, covered by tests that don't touch GEE |
-| GEE auth + synchronous `.tif` download | ✅ Works end-to-end |
-| Qt UI (index-first form + live script viewer) | ✅ Functional |
-| Interactive map (draw AOI + live index preview) | ✅ Done |
-| Async export to Google Drive / Cloud Storage | ✅ Done |
-| Multi-index recipes, time series, per-polygon statistics | ✅ Done |
-| Elevation recipes (GLO-30 / SRTM, slope, aspect, hillshade) | ✅ Done (image and per-polygon table) |
-| Before / after comparison (two periods, per-index difference, diverging preview) | ✅ Done |
-| Dark theme, syntax-highlighted script viewer, map legend | ✅ Done |
+| Núcleo de dominio (resolución índice→sensor, lectura de zonas, compilación de recetas a JS/Python) | Hecho, con tests que no tocan GEE |
+| Autenticación con GEE y descarga síncrona de `.tif` | Funciona de punta a punta |
+| Interfaz Qt (formulario index-first + visor de script) | Funcional |
+| Mapa interactivo (dibujo de zona + vista previa manual del índice) | Hecho |
+| Export asíncrono a Google Drive / Cloud Storage | Hecho |
+| Recetas multi-índice, serie temporal, estadísticas por polígono | Hecho |
+| Recetas de elevación (GLO-30 / SRTM, pendiente, orientación, sombreado) | Hecho (imagen y tabla por polígono) |
+| Comparación antes / después (dos períodos, diferencia por índice, vista previa divergente) | Hecho |
+| Tema oscuro, visor de script con colores, leyenda del mapa | Hecho |
+| Contador aproximado de cómputo y acceso a cuotas | Hecho |
 
-The core "intent → script" translation is covered by golden tests that require
-neither a GEE connection nor internet, so they run anywhere.
+La traducción central «intención → script» está cubierta por tests *golden* que
+no necesitan conexión a GEE ni internet, así que corren en cualquier lado.
 
-## Requirements
+## Descarga
 
-- Python **3.11+**
-- A **Google Earth Engine** account and a Google Cloud project with the Earth
-  Engine API enabled ([sign up](https://earthengine.google.com/)).
+La forma más rápida de probarla en Windows, sin instalar Python:
 
-## Install
+1. Entrá a [Releases](https://github.com/CrashAMS/gee-recipe-builder/releases)
+   y bajá el `.zip` de Windows (pesa ~300 MB comprimido).
+2. Descomprimí **la carpeta entera** donde quieras.
+3. Abrí `gee-recipe-builder.exe`.
+
+Windows SmartScreen va a avisar en el primer arranque, porque el ejecutable no
+está firmado.
+
+## Requisitos
+
+- Python **3.11+** (solo para la instalación con Python)
+- Para ejecutar recetas (nivel 2): una cuenta de **Google Earth Engine** y un
+  proyecto de Google Cloud con la API de Earth Engine habilitada
+  ([registrarse](https://earthengine.google.com/)). Para solo armar y copiar el
+  script no hace falta.
+
+## Instalación con Python (alternativa)
 
 ```bash
 git clone https://github.com/CrashAMS/gee-recipe-builder.git
@@ -90,79 +137,80 @@ cd gee-recipe-builder
 pip install -e .
 ```
 
-## Run
+## Ejecutar
 
 ```bash
 python -m app
 ```
 
-On first run the app walks you through Earth Engine authentication (OAuth in
-your browser) and asks for your Cloud project id.
+En el primer arranque, la app te guía por la autenticación de Earth Engine
+(OAuth en el navegador) y te pide el id de tu proyecto de Cloud.
 
-## Windows executable
+## Ejecutable de Windows (build propio)
 
-If you'd rather not install Python, build a standalone Windows app — no
-interpreter, no `pip install` on the target machine:
+Si preferís generar vos el ejecutable, podés armar una app de Windows
+autónoma, sin intérprete ni `pip install` en la máquina de destino:
 
 ```bash
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Zip
 ```
 
-That produces `dist\gee-recipe-builder\gee-recipe-builder.exe`. Double-click it
-to run. The `-Zip` flag also writes `dist\gee-recipe-builder-win64.zip`, ready
-to hand to someone else — they unzip it anywhere and run the `.exe`.
+Eso produce `dist\gee-recipe-builder\gee-recipe-builder.exe`. Con doble clic se
+ejecuta. El flag `-Zip` además escribe `dist\gee-recipe-builder-win64.zip`,
+listo para pasárselo a otra persona: lo descomprime donde quiera y abre el `.exe`.
 
-Notes:
+Notas:
 
-- **Ship the whole folder, not just the `.exe`.** It's a PyInstaller *onedir*
-  build: the executable needs its sibling `_internal\` directory. This is
-  deliberate — the interactive map runs on QtWebEngine, and a single-file build
-  would re-extract ~500 MB of Chromium on every launch.
-- **Size:** ~800 MB unpacked (~300 MB zipped), almost all of it Qt/Chromium.
-- **Earth Engine auth is unchanged.** The build bundles no credentials; the
-  first run still does the browser OAuth flow and stores the result in your
-  user profile, exactly like the `python -m app` path.
-- **Smoke test the binary** — verifies the frozen bundle can load the index
-  catalog, the map assets and the GDAL stack:
+- **Distribuí la carpeta entera, no solo el `.exe`.** Es un build *onedir* de
+  PyInstaller: el ejecutable necesita la carpeta `_internal\` que está al lado.
+  Es a propósito: el mapa interactivo corre sobre QtWebEngine, y un build de un
+  solo archivo volvería a extraer ~500 MB de Chromium en cada arranque.
+- **Tamaño:** ~800 MB descomprimido (~300 MB en zip), casi todo Qt/Chromium.
+- **La autenticación de Earth Engine no cambia.** El build no incluye
+  credenciales; el primer arranque hace el flujo OAuth en el navegador y guarda
+  el resultado en tu perfil de usuario, igual que con `python -m app`.
+- **Smoke test del binario** — verifica que el bundle congelado pueda cargar el
+  catálogo de índices, los recursos del mapa y el stack de GDAL:
   ```bash
   dist\gee-recipe-builder\gee-recipe-builder.exe --smoke
   ```
-  Prints (and writes to `grb-smoke.log`) `SMOKE OK`, exit code 0.
-- **If the `.exe` dies without a message,** rebuild with a console attached to
-  see the traceback: `packaging\build.ps1 -Console`.
-- Windows SmartScreen will warn on first launch — the binary isn't code-signed.
+  Imprime (y escribe en `grb-smoke.log`) `SMOKE OK`, con código de salida 0.
+- **Si el `.exe` se cierra sin mensaje,** reconstruilo con una consola asociada
+  para ver el traceback: `packaging\build.ps1 -Console`.
+- Windows SmartScreen avisa en el primer arranque: el binario no está firmado.
 
-## Run the tests
+## Correr los tests
 
 ```bash
 pip install -e ".[dev]"
 pytest tests/
 ```
 
-The domain tests run offline — no GEE account needed.
+Los tests de dominio corren sin conexión: no hace falta cuenta de GEE.
 
-## How it's built
+## Cómo está hecho
 
-`gee-recipe-builder` is intentionally a **thin layer** over mature open-source
-libraries; it doesn't reimplement remote-sensing math. It stands on:
+`gee-recipe-builder` es a propósito una **capa delgada** sobre librerías
+open source maduras; no reimplementa matemática de teledetección. Se apoya en:
 
-- [earthengine-api](https://github.com/google/earthengine-api) — the official GEE client
-- [eemont](https://github.com/davemlz/eemont) — spectral indices, cloud masking, scaling
-- [ee_extra](https://github.com/r-earthengine/ee_extra) — sensor/platform dispatch
-- [awesome-spectral-indices](https://github.com/awesome-spectral-indices/awesome-spectral-indices) — the index catalog
-- [PySide6](https://doc.qt.io/qtforpython/) — the desktop UI
-- [GeoPandas](https://geopandas.org/) / [Shapely](https://shapely.readthedocs.io/) — AOI parsing
+- [earthengine-api](https://github.com/google/earthengine-api) — el cliente oficial de GEE
+- [eemont](https://github.com/davemlz/eemont) — índices espectrales, máscara de nubes, escalado
+- [ee_extra](https://github.com/r-earthengine/ee_extra) — despacho por sensor/plataforma
+- [awesome-spectral-indices](https://github.com/awesome-spectral-indices/awesome-spectral-indices) — el catálogo de índices
+- [PySide6](https://doc.qt.io/qtforpython/) — la interfaz de escritorio
+- [GeoPandas](https://geopandas.org/) / [Shapely](https://shapely.readthedocs.io/) — lectura de zonas de estudio
 
-The layout separates a **pure domain layer** (`app/dominio/` — no GEE runtime,
-no network) from **GEE integration** (`app/gee/`), the **UI** (`app/ui/`), and
-the **interactive map** (`app/mapa/`).
+La estructura separa una **capa de dominio pura** (`app/dominio/`, sin runtime
+de GEE ni red) de la **integración con GEE** (`app/gee/`), la **interfaz**
+(`app/ui/`) y el **mapa interactivo** (`app/mapa/`).
 
-## Contributing
+## Contribuir
 
-This is a young project and feedback is very welcome — open an issue if you hit
-a bug, want a sensor/index that isn't wired up yet, or have an idea. If you'd
-like to contribute code, please open an issue first so we can align on scope.
+Es un proyecto joven y el feedback se agradece mucho: abrí un issue si
+encontrás un error, si te falta un sensor o índice que todavía no está
+conectado, o si tenés una idea. Si querés aportar código, abrí primero un issue
+para alinear el alcance.
 
-## License
+## Licencia
 
 [MIT](LICENSE) © Álvaro Morales

@@ -50,11 +50,11 @@ if (-not $SkipSmoke) {
 }
 
 if ($Zip) {
-    $zip = Join-Path $raiz "dist\gee-recipe-builder-win64.zip"
-    if (Test-Path $zip) { Remove-Item $zip -Force }
+    $rutaZip = Join-Path $raiz "dist\gee-recipe-builder-win64.zip"
+    if (Test-Path $rutaZip) { Remove-Item $rutaZip -Force }
     Write-Host "Comprimiendo..." -ForegroundColor Cyan
-    Compress-Archive -Path (Join-Path $raiz "dist\gee-recipe-builder\*") -DestinationPath $zip
-    Write-Host "Zip: $zip" -ForegroundColor Green
+    Compress-Archive -Path (Join-Path $raiz "dist\gee-recipe-builder\*") -DestinationPath $rutaZip
+    Write-Host "Zip: $rutaZip" -ForegroundColor Green
 }
 
 $mb = [math]::Round(((Get-ChildItem (Split-Path $exe) -Recurse | Measure-Object Length -Sum).Sum / 1MB))
