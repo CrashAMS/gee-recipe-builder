@@ -88,8 +88,12 @@ _VER_MAPA = ["# Para ver el resultado en un mapa (opcional): pip install geemap,
 
 
 def _ver_mapa(banda: str, mapa: bool = True) -> list[str]:
-    cabecera = _VER_MAPA[0] if mapa else "# " + _c.NOTA_MAPA_APAGADO.format(marca="#")
-    return [cabecera, _VER_MAPA[1].format(capa=f"img.select({banda!r})", nombre=banda)]
+    codigo = _VER_MAPA[1].format(capa=f"img.select({banda!r})", nombre=banda)
+    if mapa:
+        return [_VER_MAPA[0], codigo]
+    # Apagado: nota de cuota + el mismo bloque; al sacar las `#` queda código sin sangría.
+    return ["# " + _c.NOTA_MAPA_APAGADO.format(marca="#"), _VER_MAPA[0],
+            "#" + codigo[1:].lstrip()]
 
 
 def _exportar(imagen: str, bandas: tuple[str, ...], tipo: DestinoSalida, escala: int, descripcion: str,
