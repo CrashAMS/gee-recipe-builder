@@ -32,7 +32,15 @@ def lanzados(ventana, monkeypatch):
     return out
 
 
+def test_sin_vista_previa_previa_no_dice_que_la_receta_cambio(ventana, lanzados, qtbot):
+    _bbox(ventana)
+    qtbot.wait(200)
+    assert ventana.btn_preview.property("variant") == "primario"
+    assert ventana.lbl_desactualizada.isHidden()
+
+
 def test_cambiar_la_receta_no_lanza_nada_y_marca_desactualizada(ventana, lanzados, qtbot):
+    ventana._hubo_preview = True
     ventana._preview_desactualizada = False
     ventana._sincronizar_preview_activo()
     assert ventana.lbl_desactualizada.isHidden()

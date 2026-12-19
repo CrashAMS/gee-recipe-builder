@@ -318,6 +318,7 @@ class VentanaPrincipal(QMainWindow):
         self._banda_en_vuelo: str | None = None
         self._preview_resuelto = False
         self._preview_desactualizada = False
+        self._hubo_preview = False   # hasta la 1ª vista previa no se avisa que "la receta cambió"
         self.form.cambiado.connect(self._marcar_desactualizada)
         self.chk_preview.toggled.connect(self._on_preview_toggled)
         self._sincronizar_preview_activo()
@@ -711,7 +712,7 @@ class VentanaPrincipal(QMainWindow):
         self.btn_preview.setEnabled(activa and not self._preview_en_curso)
         resaltar = activa and self._preview_desactualizada
         tema.marcar(self.btn_preview, "variant", "primario" if resaltar else "")
-        self.lbl_desactualizada.setVisible(resaltar)
+        self.lbl_desactualizada.setVisible(resaltar and self._hubo_preview)
         if not activa:
             self.lbl_preview.setText(_TEXTO_PREVIEW_DESACTIVADA)
             self.lbl_preview.setToolTip("")
@@ -1097,6 +1098,7 @@ class VentanaPrincipal(QMainWindow):
         if self._preview_descartar:
             return
         self._ultimo_resultado = resultado
+        self._hubo_preview = True
         if getattr(resultado, "nota", ""):
             nota, aviso = resultado.nota, False       # dX: rango fijo del dominio (sin percentiles)
         elif resultado.estirado:
