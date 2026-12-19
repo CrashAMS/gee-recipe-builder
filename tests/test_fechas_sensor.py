@@ -14,7 +14,6 @@ def form(qtbot, mapa_stub, monkeypatch):
     qtbot.addWidget(v)
     from tests.helpers_indices import indice_inicial
     indice_inicial(v)
-    v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()
     return v.form
 

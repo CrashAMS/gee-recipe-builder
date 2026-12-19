@@ -7,7 +7,7 @@ from urllib.request import urlopen
 from app.mapa.bridge import MapBridge
 from app.mapa.preview import (
     PALETAS, VIS_PARAMS_DEFAULT, PreviewResultado, estirar_vis_al_rango, paleta_por_dominio,
-    url_tiles_para, vis_para_leyenda,
+    bbox_de_geometria, grilla_preview, imagen_png_para, vis_para_leyenda,
 )
 from app.mapa.servidor import ServidorMapa
 
@@ -132,44 +132,81 @@ def test_preview_stretch_rango_degenerado_no_estirado(monkeypatch):
     assert estirado is False
 
 
-class _ImagenGetMapId(_ImagenFake):
+class _ImagenVisualizable(_ImagenFake):
     def __init__(self, stats):
         super().__init__(stats)
         self.vis_pedido = None
+        self.clip_a = None
 
-    def getMapId(self, vis):
+    def visualize(self, **vis):
         self.vis_pedido = vis
+        return self
 
-        class _Fetcher:
-            url_format = "https://tiles/{z}/{x}/{y}"
-        return {"tile_fetcher": _Fetcher()}
+    def clip(self, geom):
+        self.clip_a = geom
+        return self
 
 
-def _fake_ee_image(monkeypatch):
+_GEOM = {"type": "Polygon", "coordinates": [[[-58.40, -34.60], [-58.38, -34.60], [-58.38, -34.58],
+                                              [-58.40, -34.58], [-58.40, -34.60]]]}
+
+
+def _fake_ee_png(monkeypatch, pedidos):
     import ee
     monkeypatch.setattr(ee, "Image", lambda x: x)
+    monkeypatch.setattr(ee, "Geometry", lambda g: ("geom", g), raising=False)
+    monkeypatch.setattr(ee.data, "computePixels",
+                        lambda req: pedidos.append(req) or b"\x89PNG-fake")
 
 
-def test_url_tiles_para_devuelve_preview_resultado(monkeypatch):
+def test_imagen_png_para_devuelve_una_imagen_con_bounds_del_aoi(monkeypatch):
     _mock_reducer(monkeypatch)
-    _fake_ee_image(monkeypatch)
-    img = _ImagenGetMapId({"NDVI_p2": 0.1, "NDVI_p98": 0.9})
-    res = url_tiles_para(img)
+    pedidos = []
+    _fake_ee_png(monkeypatch, pedidos)
+    img = _ImagenVisualizable({"NDVI_p2": 0.1, "NDVI_p98": 0.9})
+    res = imagen_png_para(img, _GEOM)
     assert isinstance(res, PreviewResultado)
-    assert res.url == "https://tiles/{z}/{x}/{y}"
-    assert (res.vis["min"], res.vis["max"]) == (0.1, 0.9)
-    assert res.estirado is True
-    assert img.vis_pedido == res.vis
+    assert res.png == b"\x89PNG-fake" and res.bounds == (-58.40, -34.60, -58.38, -34.58)
+    assert (res.vis["min"], res.vis["max"]) == (0.1, 0.9) and res.estirado is True
+    assert img.vis_pedido == res.vis and img.clip_a == ("geom", _GEOM)
+    assert len(pedidos) == 1 and pedidos[0]["fileFormat"] == "PNG"        # UNA sola llamada de píxeles
 
 
-def test_url_tiles_para_override_respeta_min_max_y_no_estira(monkeypatch):
-    _fake_ee_image(monkeypatch)
-    img = _ImagenGetMapId({"NDVI_p2": 0.1, "NDVI_p98": 0.9})   # no debe leerse
-    res = url_tiles_para(img, {"min": -1, "max": 2, "palette": ["000000", "ffffff"]},
-                         auto_stretch=False)
+def test_imagen_png_para_override_respeta_min_max_y_no_estira(monkeypatch):
+    pedidos = []
+    _fake_ee_png(monkeypatch, pedidos)
+    img = _ImagenVisualizable({"NDVI_p2": 0.1, "NDVI_p98": 0.9})   # no debe leerse
+    res = imagen_png_para(img, _GEOM, {"min": -1, "max": 2, "palette": ["000000", "ffffff"]},
+                          auto_stretch=False)
     assert (res.vis["min"], res.vis["max"]) == (-1, 2)
     assert res.estirado is False
     assert img.vis_pedido["min"] == -1
+
+
+def test_bbox_de_geometria_polygon_y_multipolygon():
+    assert bbox_de_geometria(_GEOM) == (-58.40, -34.60, -58.38, -34.58)
+    multi = {"type": "MultiPolygon", "coordinates": [_GEOM["coordinates"],
+                                                      [[[-57.0, -33.0], [-56.0, -33.0], [-56.0, -32.0], [-57.0, -33.0]]]]}
+    assert bbox_de_geometria(multi) == (-58.40, -34.60, -56.0, -32.0)
+
+
+def test_grilla_lado_mayor_1500_respeta_proporcion():
+    g = grilla_preview((-60.0, -36.0, -58.0, -35.0))          # ancho ≈ 2×, alto en mercator ≈ 1.2×
+    d = g["dimensions"]
+    assert max(d["width"], d["height"]) == 1500 and d["width"] > d["height"]
+    ancho_m = g["affineTransform"]["scaleX"] * d["width"]
+    alto_m = -g["affineTransform"]["scaleY"] * d["height"]
+    assert d["width"] / d["height"] == pytest.approx(ancho_m / alto_m, rel=1e-3)
+    alta = grilla_preview((-59.0, -37.0, -58.9, -34.0))        # AOI alta: el lado mayor es el alto
+    assert alta["dimensions"]["height"] == 1500 and alta["dimensions"]["width"] < 1500
+    assert g["crsCode"] == "EPSG:3857"
+
+
+def test_grilla_no_pide_mas_resolucion_que_la_escala():
+    chica = grilla_preview((-58.40, -34.60, -58.38, -34.58), escala=10)   # ~2 km a 10 m ≈ 220 px
+    assert max(chica["dimensions"].values()) < 400
+    grande = grilla_preview((-60.0, -36.0, -58.0, -35.0), escala=10)      # 200 km a 10 m: tope 1500
+    assert max(grande["dimensions"].values()) == 1500
 
 
 def test_paleta_por_dominio_conocido_y_desconocido():
@@ -211,7 +248,8 @@ def _correr_worker_preview(monkeypatch, indices, banda):
     monkeypatch.setattr(workers.auth, "asegurar_sesion", lambda pid=None: "p")
     monkeypatch.setattr(workers, "solicitud_desde_receta", lambda r: object())
     monkeypatch.setattr(ejecutor, "construir_imagen", lambda sol: ImagenSelect())
-    monkeypatch.setattr(preview, "url_tiles_para", lambda img, vis, auto_stretch: ("url", img))
+    monkeypatch.setattr(preview, "imagen_png_para", lambda img, aoi, vis, auto_stretch, escala=None:
+                        PreviewResultado(b"url", (0, 0, 0, 0), {"img": img}, False))
     w = workers.WorkerPreview(receta, banda=banda)
     ok, err = [], []
     w.senales.terminado.connect(ok.append)
@@ -222,7 +260,8 @@ def _correr_worker_preview(monkeypatch, indices, banda):
 
 def test_worker_preview_selecciona_la_banda_pedida(monkeypatch):
     sel, ok, err = _correr_worker_preview(monkeypatch, ["NDVI", "EVI"], "EVI")
-    assert sel == ["EVI"] and ok == [("url", ("img", "EVI"))] and not err
+    assert sel == ["EVI"] and not err
+    assert ok[0].png == b"url" and ok[0].vis == {"img": ("img", "EVI")}
 
 
 def test_worker_preview_default_es_el_primer_indice(monkeypatch):

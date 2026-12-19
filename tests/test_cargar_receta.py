@@ -24,7 +24,6 @@ def ventana(qtbot, mapa_stub, monkeypatch, tmp_path):
     qtbot.addWidget(v)
     from tests.helpers_indices import indice_inicial
     indice_inicial(v)
-    v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()   # el conteo nunca dispara en tests (no toca GEE)
     return v
 

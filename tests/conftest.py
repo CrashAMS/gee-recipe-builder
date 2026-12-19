@@ -128,8 +128,8 @@ def mapa_stub(monkeypatch):
         def limpiar_bbox(self) -> None:
             self.bbox_mostrado = None
 
-        def cargar_preview(self, url_format: str, vis_leyenda: dict | None = None) -> None:
-            self.previews_cargados.append((url_format, vis_leyenda))
+        def cargar_preview(self, png: bytes, bounds, vis_leyenda: dict | None = None) -> None:
+            self.previews_cargados.append((png, bounds, vis_leyenda))
 
         def limpiar_preview(self) -> None:
             self.previews_cargados.clear()

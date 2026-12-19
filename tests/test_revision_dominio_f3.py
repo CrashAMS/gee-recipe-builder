@@ -89,9 +89,9 @@ def test_worker_preview_dx_no_estira(monkeypatch):
     monkeypatch.setattr(workers.auth, "asegurar_sesion", lambda pid=None: "p")
     monkeypatch.setattr(workers, "solicitud_desde_receta", lambda r: object())
     monkeypatch.setattr(ejecutor, "construir_imagen", lambda sol: _Img())
-    monkeypatch.setattr(preview, "url_tiles_para",
-                        lambda img, vis, auto_stretch=True, simetrico=False:
-                        visto.update(stretch=auto_stretch, vis=vis) or preview.PreviewResultado("u", vis, False))
+    monkeypatch.setattr(preview, "imagen_png_para",
+                        lambda img, aoi, vis, auto_stretch=True, simetrico=False, escala=None:
+                        visto.update(stretch=auto_stretch, vis=vis) or preview.PreviewResultado(b"", (0, 0, 0, 0), vis, False))
     r = Receta(sensor="COPERNICUS/S2_SR_HARMONIZED", indices=["NDVI"],
                geometria={"type": "Polygon", "coordinates": [[[-58.5, -34.6], [-58.4, -34.6], [-58.4, -34.5],
                                                             [-58.5, -34.5], [-58.5, -34.6]]]},

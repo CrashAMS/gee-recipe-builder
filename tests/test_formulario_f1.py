@@ -13,7 +13,6 @@ def ventana(qtbot, mapa_stub, monkeypatch):
     qtbot.addWidget(v)
     from tests.helpers_indices import indice_inicial
     indice_inicial(v)
-    v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()   # el conteo nunca dispara en tests (no toca GEE)
     return v
 
@@ -99,7 +98,6 @@ def test_un_cambio_de_bbox_arma_la_receta_una_vez(ventana, monkeypatch):
     monkeypatch.setattr(ventana.form, "receta_actual",
                         lambda: llamadas.append(1) or original())
     ventana.form.selector_aoi._bbox["este"].setValue(-57.5)
-    ventana._debounce_preview.stop()
     assert len(llamadas) == 1
 
 
@@ -114,7 +112,6 @@ def test_cambio_de_sensor_arma_la_receta_una_vez(ventana, monkeypatch):
     original = f.receta_actual
     monkeypatch.setattr(f, "receta_actual", lambda: llamadas.append(1) or original())
     f.combo_sensor.setCurrentIndex(destino)
-    ventana._debounce_preview.stop()
     assert len(llamadas) == 1
 
 

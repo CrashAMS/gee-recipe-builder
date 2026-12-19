@@ -122,18 +122,18 @@ class WorkerDescarga(QRunnable):
 
 
 class WorkerPreview(QRunnable):
-    """Genera la URL de tiles del preview (F3b) en QThreadPool — mismo patrón robusto
-    que WorkerDescarga. Todo el pipeline GEE (auth + imagen + stretch + getMapId) corre
-    en este único hilo. `terminado` emite un `PreviewResultado(url, vis, estirado)`.
-    `vis_params` (min/max/palette) es el override manual de la UI: con él no se estira
-    (se re-pide getMapId tal cual). Sin él se estira por percentiles usando `paleta`."""
+    """Genera la imagen del preview en QThreadPool — mismo patrón robusto que WorkerDescarga.
+    Todo el pipeline GEE (auth + imagen + stretch + computePixels) corre en este único hilo y se
+    mide con `uso.medir(sincrono=True)`. `terminado` emite un `PreviewResultado` (con `eecu_s`).
+    `vis_params` (min/max/palette) es el override manual de la UI: con él no se estira.
+    Sin él se estira por percentiles usando `paleta`. Solo lo lanza el usuario (botón): sin disparo
+    automático, así que siempre usa la sesión interactiva."""
 
     def __init__(self, receta: Receta, project_id: str | None = None,
                  vis_params: dict | None = None, paleta: list[str] | None = None,
-                 banda: str | None = None, interactivo: bool = True) -> None:
+                 banda: str | None = None) -> None:
         super().__init__()
         self.receta = receta
-        self.interactivo = interactivo   # False = disparo automático (debounce): sin OAuth
         self.banda = banda   # None = indices[0]; el preview es de UNA sola banda
         self.project_id = project_id
         self.vis_params = vis_params
@@ -141,48 +141,12 @@ class WorkerPreview(QRunnable):
         self.senales = SenalesWorker()
 
     @Slot()
-    @_medido
     def run(self) -> None:
         try:
-            from app.mapa.preview import VIS_PARAMS_DEFAULT, es_banda_diferencia, url_tiles_para
-
-            _sesion(self.project_id, self.interactivo)
-            # el preview es de UNA banda de índice: nunca la imagen apilada por período de la serie
-            sol = solicitud_desde_receta(self.receta)
-            if getattr(sol, "imagenes_serie", False):
-                sol = dataclasses.replace(sol, imagenes_serie=False)
-            imagen = ejecutor.construir_imagen(sol)
-            comparar = self.receta.producto is Producto.COMPARACION
-            validas = bandas_comparacion(self.receta.indices) if comparar else self.receta.indices
-            banda = self.banda if self.banda is not None else (validas[2] if comparar else validas[0])  # comparación: dX del primero
-            if banda not in validas:
-                raise ValueError(f"La banda '{banda}' no está en la receta ({validas}).")
-            imagen = imagen.select(banda)    # el stretch y getMapId ven una sola banda
-            dif = comparar and es_banda_diferencia(banda)
-            if self.vis_params is not None:
-                resultado = url_tiles_para(imagen, self.vis_params, auto_stretch=False)
-            else:
-                base = dict(VIS_PARAMS_DEFAULT)
-                if self.paleta:
-                    base["palette"] = list(self.paleta)
-                if dif:
-                    # dX: rango fijo del dominio, SIN percentiles (el ruido sin cambio no debe verse
-                    # como cambio fuerte). dNBR: asimétrico, con la paleta de blanco en 0.
-                    from dataclasses import replace
-                    from app.dominio.avisos import NOTA_DNBR
-                    from app.dominio.compilador.comentarios import vis_diferencia
-                    from app.mapa.preview import PALETAS
-                    base["min"], base["max"], pal_dom = vis_diferencia(banda[1:])
-                    if banda == "dNBR" and (not self.paleta or list(self.paleta) == PALETAS["diferencia (quemado)"]):
-                        base["palette"] = pal_dom
-                    nota = NOTA_DNBR if banda == "dNBR" else (
-                        f"rango fijo ±{base['max']:g}: los colores no se ajustan a tu zona")
-                    resultado = replace(url_tiles_para(imagen, base, auto_stretch=False), nota=nota)
-                else:
-                    resultado = url_tiles_para(imagen, base, auto_stretch=True)
+            with uso.medir(sincrono=True) as medicion:
+                resultado = self._calcular()
+            resultado = dataclasses.replace(resultado, eecu_s=medicion.eecu_s)
             self.senales.terminado.emit(resultado)
-        except SinSesionSilenciosa:
-            pass   # disparo automático sin sesión: en silencio, sin OAuth ni diálogo
         except ErrorAuthGEE as e:
             self.senales.error.emit("auth", str(e))
         except ErrorEjecucionGEE as e:
@@ -191,6 +155,42 @@ class WorkerPreview(QRunnable):
             self.senales.error.emit("inesperado", str(e))
         finally:
             self.senales.finalizado.emit()
+
+    def _calcular(self):
+        from app.mapa.preview import VIS_PARAMS_DEFAULT, es_banda_diferencia, imagen_png_para
+
+        _sesion(self.project_id)
+        # el preview es de UNA banda de índice: nunca la imagen apilada por período de la serie
+        sol = solicitud_desde_receta(self.receta)
+        if getattr(sol, "imagenes_serie", False):
+            sol = dataclasses.replace(sol, imagenes_serie=False)
+        imagen = ejecutor.construir_imagen(sol)
+        comparar = self.receta.producto is Producto.COMPARACION
+        validas = bandas_comparacion(self.receta.indices) if comparar else self.receta.indices
+        banda = self.banda if self.banda is not None else (validas[2] if comparar else validas[0])  # comparación: dX del primero
+        if banda not in validas:
+            raise ValueError(f"La banda '{banda}' no está en la receta ({validas}).")
+        imagen = imagen.select(banda)    # el stretch y computePixels ven una sola banda
+        aoi, escala = self.receta.geometria, self.receta.escala
+        if self.vis_params is not None:
+            return imagen_png_para(imagen, aoi, self.vis_params, auto_stretch=False, escala=escala)
+        base = dict(VIS_PARAMS_DEFAULT)
+        if self.paleta:
+            base["palette"] = list(self.paleta)
+        if es_banda_diferencia(banda) and comparar:
+            # dX: rango fijo del dominio, SIN percentiles (el ruido sin cambio no debe verse
+            # como cambio fuerte). dNBR: asimétrico, con la paleta de blanco en 0.
+            from dataclasses import replace
+            from app.dominio.avisos import NOTA_DNBR
+            from app.dominio.compilador.comentarios import vis_diferencia
+            from app.mapa.preview import PALETAS
+            base["min"], base["max"], pal_dom = vis_diferencia(banda[1:])
+            if banda == "dNBR" and (not self.paleta or list(self.paleta) == PALETAS["diferencia (quemado)"]):
+                base["palette"] = pal_dom
+            nota = NOTA_DNBR if banda == "dNBR" else (
+                f"rango fijo ±{base['max']:g}: los colores no se ajustan a tu zona")
+            return replace(imagen_png_para(imagen, aoi, base, auto_stretch=False, escala=escala), nota=nota)
+        return imagen_png_para(imagen, aoi, base, auto_stretch=True, escala=escala)
 
 
 class SenalesProject(QObject):

@@ -1,4 +1,5 @@
 """Widget del mapa embebido. Import de QtWebEngine/QtWebChannel aislado acá (Addons ~169MB)."""
+import base64
 import json
 from pathlib import Path
 
@@ -20,6 +21,16 @@ _MSG_FALTA_WEBENGINE = (
     "Desde PySide6 6.12 ya no viene en PySide6-Addons. Instalá una versión compatible con:\n"
     '    pip install "PySide6-Essentials>=6.7,<6.12" "PySide6-Addons>=6.7,<6.12"'
 )
+
+
+def js_cargar_preview(png: bytes, bounds: tuple[float, float, float, float],
+                      vis_leyenda: dict | None = None) -> str:
+    """JS que dibuja la imagen del preview como `L.imageOverlay` sobre `bounds` = (oeste, sur, este,
+    norte). La imagen viaja como data URL: zoom y paneo quedan locales, sin pedidos a Earth Engine."""
+    oeste, sur, este, norte = (float(v) for v in bounds)
+    url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    return (f"cargarPreview({json.dumps(url)}, [[{sur!r}, {oeste!r}], [{norte!r}, {este!r}]], "
+            f"{json.dumps(vis_leyenda)});")
 
 
 class WidgetMapa(QWidget):
@@ -58,11 +69,12 @@ class WidgetMapa(QWidget):
         """GeoJSON dict de la AOI viva (o None). Lo lee 'Aceptar AOI'."""
         return self._bridge.ultima_geometria
 
-    def cargar_preview(self, url_format: str, vis_leyenda: dict | None = None) -> None:
-        """Pinta los tiles; `vis_leyenda` (min/max/palette ya normalizados + `titulo`,
-        `nota` y `nota_aviso` opcionales) dibuja la leyenda. Sin él, se quita la leyenda."""
-        self._view.page().runJavaScript(
-            f"cargarPreview({json.dumps(url_format)}, {json.dumps(vis_leyenda)});")
+    def cargar_preview(self, png: bytes, bounds: tuple[float, float, float, float],
+                       vis_leyenda: dict | None = None) -> None:
+        """Pinta la imagen del preview sobre `bounds` (oeste, sur, este, norte); `vis_leyenda`
+        (min/max/palette ya normalizados + `titulo`, `nota` y `nota_aviso` opcionales) dibuja la
+        leyenda. Sin él, se quita la leyenda."""
+        self._view.page().runJavaScript(js_cargar_preview(png, bounds, vis_leyenda))
 
     def mostrar_bbox(self, oeste: float, sur: float, este: float, norte: float) -> None:
         """Dibuja el rectángulo de coordenadas ingresadas a mano y centra el mapa en él."""

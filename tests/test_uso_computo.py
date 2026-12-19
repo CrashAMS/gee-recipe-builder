@@ -133,7 +133,7 @@ def test_menu_muestra_uso_url_y_sin_proyecto(qtbot, monkeypatch):
     uso._acumular("mi-proyecto", 3600.0 * 1.5, 4)
     enc.actualizar()
     assert enc.act_uso.text() == "Cómputo de este mes: ~1.50 h de 150 (aprox.)"
-    assert "Community" in enc.act_uso.toolTip() and "mosaicos" in enc.act_uso.toolTip()
+    assert "Community" in enc.act_uso.toolTip() and "mosaicos" not in enc.act_uso.toolTip()
     assert enc.act_uso in enc.menu_proyecto.actions()
     abiertas = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda u: abiertas.append(u.toString()) or True)
@@ -151,3 +151,28 @@ def test_sumar_eecu_acepta_sufijos_y_notacion_cientifica():
     from app.gee.uso import sumar_eecu
     texto = " EECU·s PeakMem Count  Description\n  1.5k  12k  95  a\n  2e-3  6.8k  16  b\n   -  141k  2  c\n"
     assert abs(sumar_eecu(texto) - 1500.002) < 1e-9
+
+
+def test_medir_sincrono_deja_el_costo_en_la_medicion(monkeypatch):
+    import contextlib
+    import ee
+
+    config.guardar_project("proj")
+
+    @contextlib.contextmanager
+    def perfilado(cb):
+        cb("ID1")
+        yield
+
+    monkeypatch.setattr(ee.data, "profiling", perfilado, raising=False)
+    monkeypatch.setattr(uso, "_pedir_perfiles", lambda ids: TABLA)
+    with uso.medir(sincrono=True) as m:
+        pass
+    assert m.eecu_s == pytest.approx(0.023)
+    assert uso.uso_mes("proj")[0] == pytest.approx(0.023)
+
+
+def test_medir_sincrono_sin_proyecto_no_mide():
+    with uso.medir(sincrono=True) as m:
+        pass
+    assert m.eecu_s is None

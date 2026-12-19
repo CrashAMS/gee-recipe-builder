@@ -1,8 +1,9 @@
 """Contador aproximado de cómputo de Earth Engine (EECU-segundos) por proyecto y mes.
 
-Mide solo lo que esta app dispara con `ee.data.profiling`: los `getInfo` de los workers y los
-`batchEecuUsageSeconds` de los exports batch terminados. NO cuenta los mosaicos del mapa ni las
-descargas directas por URL. Es una estimación, no la cuota oficial.
+Mide solo lo que esta app dispara con `ee.data.profiling`: los `getInfo` de los workers, el
+`computePixels` de la vista previa y los `batchEecuUsageSeconds` de los exports batch terminados.
+NO cuenta las descargas directas por URL ni lo hecho fuera de la app. Es una estimación, no la
+cuota oficial.
 
 Formato real de `ee.ApiFunction.call_('Profile.getProfiles', ids).getInfo()` (visto en vivo):
 un texto tabular, la primera columna es EECU·s ("-" si la fila no tiene cómputo propio):
@@ -167,10 +168,18 @@ def _lanzar(project: str, ids: list[str]) -> None:
     threading.Thread(target=_procesar, args=(project, ids), daemon=True, name="uso-eecu").start()
 
 
+class Medicion:
+    """Resultado de `medir(sincrono=True)`: `eecu_s` queda lleno al salir del bloque (None = sin medir)."""
+    eecu_s: float | None = None
+
+
 @contextlib.contextmanager
-def medir():
+def medir(sincrono: bool = False):
     """Envuelve llamadas ee con `ee.data.profiling` y acumula el EECU-s del proyecto vinculado.
-    Nunca propaga errores propios; las excepciones del cuerpo pasan intactas."""
+    Nunca propaga errores propios; las excepciones del cuerpo pasan intactas.
+    Con `sincrono=True` espera el perfil al salir (~1-2 s) y deja el total en `Medicion.eecu_s`
+    (para mostrárselo al usuario); sin él, el perfil se procesa en un hilo aparte."""
+    med = Medicion()
     try:
         import ee
         project = config.leer_project()
@@ -179,19 +188,25 @@ def medir():
     except Exception:
         project, ids, cm = None, [], None
     if cm is None:
-        yield
+        yield med
         return
     try:
         cm.__enter__()
     except Exception:
-        yield
+        yield med
         return
     try:
-        yield
+        yield med
     finally:
         try:
             cm.__exit__(None, None, None)
-            if ids:
+            if ids and sincrono:
+                try:
+                    med.eecu_s = sumar_eecu(_pedir_perfiles(list(ids)))
+                    _acumular(project, med.eecu_s, len(ids))
+                except Exception:
+                    med.eecu_s = None   # el contador jamás rompe nada
+            elif ids:
                 _lanzar(project, list(ids))
         except Exception:
             pass

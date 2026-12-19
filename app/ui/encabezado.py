@@ -24,7 +24,7 @@ def _id_corto(project: str) -> str:
 
 TOOLTIP_USO = (
     "Estimación del cómputo de Earth Engine que usó ESTA app este mes en este proyecto.\n"
-    "No cuenta los mosaicos del mapa, las descargas directas ni lo que uses fuera de la app.\n"
+    "No cuenta las descargas directas ni lo que uses fuera de la app.\n"
     "150 h/mes es el límite del plan gratuito Community (se reinicia el día 1, hora del Pacífico).")
 
 
