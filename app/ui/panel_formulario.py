@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QFormLayout, QComboBox, QCheckBox, QDateEdit, QLabel, QFrame,
     QSpinBox, QLineEdit, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton, QButtonGroup,
+    QSizePolicy,
 )
 from pathlib import Path
 
@@ -62,6 +63,9 @@ _ROL_TEXTO_BASE = Qt.ItemDataRole.UserRole + 1   # texto del ítem sin el sufijo
 _ROL_TIP_ESTANDAR = Qt.ItemDataRole.UserRole + 2    # "De uso frecuente" si el índice va con ★
 _ROL_FALTAN = Qt.ItemDataRole.UserRole + 3          # índices elegidos que el sensor del combo no calcula
 _ANCHO_ETIQUETAS = 104   # px; entra "Después: hasta" (Comparación) con la fuente del tema
+# Texto del combo de sensor vacío: sin índices todavía no hay nada que cubrir.
+_SENSOR_SIN_INDICES = "Elegí primero un índice"
+_SENSOR_SIN_COMUN = "Ningún sensor sirve para todos tus índices"
 
 
 def _tarjeta(numero: int, titulo: str) -> tuple[QFrame, QWidget]:
@@ -214,7 +218,7 @@ class PanelFormulario(QWidget):
         self._lbl_titulo_sensor = caja_sensor.findChild(QLabel, "pasoTitulo")
         f_sen = _form_layout(cuerpo)
         self.combo_sensor = QComboBox()
-        self.combo_sensor.setPlaceholderText("Ningún sensor sirve para todos tus índices")
+        self.combo_sensor.setPlaceholderText(_SENSOR_SIN_INDICES)
         f_sen.addRow("Sensor", self.combo_sensor)
         self.lbl_desc_sensor = QLabel()
         self.lbl_desc_sensor.setWordWrap(True)
@@ -398,6 +402,11 @@ class PanelFormulario(QWidget):
             combo.setSizeAdjustPolicy(
                 QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(16)
+        # QComboBox suma el placeholder a su tamaño mínimo y la tarjeta del sensor tiene una sola
+        # fila con etiqueta: con la columna angosta el combo se montaba sobre "Sensor" ("Se").
+        # El ancho lo da la tarjeta (como en las otras filas), no el texto del combo.
+        self.combo_sensor.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                        self.combo_sensor.sizePolicy().verticalPolicy())
 
         # --- Wiring ---
         self.edit_buscar.textChanged.connect(self._on_filtro_indices)
@@ -601,6 +610,7 @@ class PanelFormulario(QWidget):
         if not hasattr(actual, "collection_id"):    # el combo traía DEMs: se vuelve al sensor previo
             actual = self._sensor_espectral
         sel = self.indices_seleccionados()
+        self.combo_sensor.setPlaceholderText(_SENSOR_SIN_COMUN if sel else _SENSOR_SIN_INDICES)
         self.combo_sensor.blockSignals(True)
         try:
             self.combo_sensor.clear()
@@ -808,6 +818,7 @@ class PanelFormulario(QWidget):
             self._estados_lista()
             self.panel_params.cargar(())
             self._mostrar_fila_params()
+            self.combo_sensor.setPlaceholderText(_SENSOR_SIN_INDICES)
             self.combo_sensor.blockSignals(True)
             self.combo_sensor.clear()
             self.combo_sensor.blockSignals(False)

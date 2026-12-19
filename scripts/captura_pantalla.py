@@ -5,6 +5,10 @@ de demo: NDVI · Sentinel-2 SR · rectángulo dibujado sobre campos agrícolas a
 Pergamino (Buenos Aires). Requiere credenciales de Earth Engine y un Cloud project
 configurado en la máquina; sin ellos captura sin preview (modo imagen) o aborta (serie).
 
+El ID real del Cloud project no sale en la captura: el chip del encabezado muestra
+"proyecto configurado" (solo en este proceso; la config no se toca). Tampoco se guarda
+la preferencia de vista previa que el script activa para la foto.
+
 Modos:
   imagen (default)  diciembre 2023 a mediados de enero 2024 (maíz temprano ya verde,
                     soja recién sembrada todavía baja: contraste entre lotes). Espera a
@@ -12,7 +16,11 @@ Modos:
   serie             producto "Serie temporal" mensual, julio 2023 a junio 2024; lanza la
                     serie, espera a que termine y captura la ventana con el gráfico encima.
 
+  --sin-cuenta      simula una PC sin proyecto de Earth Engine (solo en este proceso):
+                    muestra el aviso "sin cuenta" del visor; implica --sin-preview.
+
 Uso:  python scripts/captura_pantalla.py [--modo imagen|serie] [--salida RUTA] [--sin-preview]
+                                         [--sin-cuenta]
 """
 from __future__ import annotations
 
@@ -29,11 +37,12 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
 from PySide6.QtCore import QDate, QPoint  # noqa: E402
+from PySide6.QtGui import QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app.dominio.receta import Producto  # noqa: E402
-from app.gee import config  # noqa: E402
-from app.ui import tema  # noqa: E402
+from app.gee import auth, config  # noqa: E402
+from app.ui import encabezado, tema  # noqa: E402
 from app.ui.ventana_principal import VentanaPrincipal  # noqa: E402
 
 # Campos agrícolas al este de Pergamino: ~9 x 14 km, vertical para llenar la columna
@@ -44,6 +53,7 @@ FECHAS = {
     "serie": (QDate(2023, 7, 1), QDate(2024, 6, 30)),
 }
 ANCHO, ALTO = 1440, 900
+ID_GENERICO = "proyecto configurado"     # reemplaza el ID real del Cloud project en el chip
 
 
 def _esperar(app: QApplication, condicion, timeout_s: float) -> bool:
@@ -68,8 +78,22 @@ def _js(ventana: VentanaPrincipal, app: QApplication, codigo: str, timeout_s: fl
 
 
 def _hay_credenciales_ee() -> bool:
-    cred = Path.home() / ".config" / "earthengine" / "credentials"
-    return cred.exists() and config.hay_project_configurado()
+    try:
+        cred = auth.hay_credenciales()
+    except Exception:  # noqa: BLE001 — sin librería/ruta: como sin credenciales
+        cred = False
+    return cred and config.hay_project_configurado()
+
+
+def _preparar_proceso(sin_cuenta: bool) -> None:
+    """Parches SOLO de este proceso, antes de abrir la ventana (no escriben nada en disco)."""
+    # El chip del encabezado muestra el ID real del proyecto: en la captura va uno genérico.
+    encabezado._id_corto = lambda _project: ID_GENERICO
+    # La captura activa la vista previa; esa preferencia del usuario no se persiste.
+    config.guardar_preview_activo = lambda _activo: None
+    if sin_cuenta:
+        config.hay_project_configurado = lambda: False
+        config.leer_project = lambda: None
 
 
 def _armar_receta_demo(ventana: VentanaPrincipal, app: QApplication, modo: str) -> bool:
@@ -110,10 +134,9 @@ def _armar_receta_demo(ventana: VentanaPrincipal, app: QApplication, modo: str) 
 
 
 def _preview(ventana: VentanaPrincipal, app: QApplication) -> None:
-    ventana._debounce_preview.stop()     # un solo lanzamiento, controlado desde acá
-    ventana._lanzar_preview(interactivo=False)
-    ok = _esperar(app, lambda: ventana._preview_resuelto and not ventana._preview_en_curso
-                  and not ventana._debounce_preview.isActive(), 90)
+    # La vista previa es manual: un solo lanzamiento (el mismo que el botón "Actualizar").
+    ventana._lanzar_preview()
+    ok = _esperar(app, lambda: ventana._preview_resuelto and not ventana._preview_en_curso, 90)
     print(f"[captura] preview: {'listo' if ok else 'timeout'} — {ventana.lbl_preview.text()}")
     # Los tiles de GEE se calculan bajo demanda: esperar a que la capa del preview
     # termine de cargar TODOS los tiles visibles (GridLayer.isLoading()).
@@ -152,14 +175,24 @@ def main() -> int:
     ap.add_argument("--modo", choices=("imagen", "serie"), default="imagen")
     ap.add_argument("--salida")
     ap.add_argument("--sin-preview", action="store_true")
+    ap.add_argument("--sin-cuenta", action="store_true")
     ap.add_argument("--timeout-serie", type=float, default=120)
     args = ap.parse_args()
     nombre = "screenshot.png" if args.modo == "imagen" else "screenshot-serie.png"
     salida = Path(args.salida or RAIZ / "docs" / nombre)
 
+    # Sin preview no se habla con Earth Engine en absoluto: ni conteo de escenas ni
+    # recuperación de exports pendientes (solo el modo serie y el preview usan cuota).
+    sin_ee = args.modo == "imagen" and (args.sin_preview or args.sin_cuenta)
+    _preparar_proceso(args.sin_cuenta)
+    if sin_ee:
+        VentanaPrincipal._recuperar_exports = lambda self: None
     app = QApplication(sys.argv)
     tema.aplicar_tema(app)
     ventana = VentanaPrincipal()
+    if sin_ee:
+        ventana._debounce_conteo.timeout.disconnect()
+    ventana.chk_preview.setChecked(True)   # controles del preview habilitados en la foto
     ventana.resize(ANCHO, ALTO)
     ventana.show()
     ventana.raise_()
@@ -177,27 +210,31 @@ def main() -> int:
     # 3) Preview real (y serie) si hay credenciales.
     hay_ee = _hay_credenciales_ee()
     if args.modo == "serie":
-        if not hay_ee:
+        if not hay_ee or args.sin_cuenta:
             print("[captura] la serie necesita credenciales de Earth Engine", file=sys.stderr)
             return 1
         _preview(ventana, app)           # el mapa queda pintado detrás del diálogo
         if not _serie(ventana, app, args.timeout_serie):
             return 2
-    elif not args.sin_preview and hay_ee:
+    elif not args.sin_preview and not args.sin_cuenta and hay_ee:
         _preview(ventana, app)
     else:
-        print("[captura] sin preview (sin credenciales o --sin-preview)")
-        ventana._debounce_preview.stop()
+        print("[captura] sin preview (sin credenciales, --sin-preview o --sin-cuenta)")
         _pausa(app, 4)
 
     ventana.visor.texto.verticalScrollBar().setValue(0)
     _pausa(app, 0.5)
     if args.modo == "serie":
-        # La serie vive en un diálogo aparte: se captura la región de pantalla de la ventana.
-        geo = ventana.geometry()        # área cliente (sin la barra de título del sistema)
-        imagen = ventana.screen().grabWindow(0, geo.x(), geo.y(), geo.width(), geo.height())
+        # La serie vive en un diálogo aparte: se compone el render de la ventana con el del
+        # diálogo en su posición (no se captura la pantalla: no depende de qué haya encima).
+        dlg = ventana._dialogo_serie
+        imagen = ventana.grab()
+        pintor = QPainter(imagen)
+        pintor.drawPixmap(dlg.geometry().topLeft() - ventana.geometry().topLeft(), dlg.grab())
+        pintor.end()
     else:
-        imagen = ventana.screen().grabWindow(ventana.winId())
+        # Render propio de la ventana (incluye el mapa): no depende de qué haya encima en pantalla.
+        imagen = ventana.grab()
     salida.parent.mkdir(parents=True, exist_ok=True)
     imagen.save(str(salida))
     print(f"[captura] guardada: {salida} ({imagen.width()}x{imagen.height()})")

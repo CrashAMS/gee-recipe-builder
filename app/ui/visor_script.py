@@ -11,6 +11,11 @@ from app.ui import tema
 from app.ui.resaltador import ResaltadorScript
 
 
+TEXTO_SIN_CUENTA = (
+    "No necesitás cuenta de Earth Engine para armar y copiar el script. La cuenta solo hace "
+    "falta para que la app lo corra por vos (vista previa, descarga, serie, tabla).")
+
+
 class VisorScript(QFrame):
     dialecto_cambiado = Signal()  # emitida al togglear JS/Python
 
@@ -49,6 +54,13 @@ class VisorScript(QFrame):
         fila.addWidget(self.btn_copiar)
         layout.addLayout(fila)
 
+        # Sin proyecto de Earth Engine: el script igual se arma y se copia (la capa de dominio no
+        # toca EE). La ventana lo muestra/oculta según `config.hay_project_configurado()`.
+        self.lbl_sin_cuenta = QLabel(TEXTO_SIN_CUENTA)
+        self.lbl_sin_cuenta.setWordWrap(True)
+        self.lbl_sin_cuenta.setProperty("rol", "ayuda")
+        layout.addWidget(self.lbl_sin_cuenta)
+
         self.texto = QPlainTextEdit()
         self.texto.setObjectName("codigo")
         self.texto.setReadOnly(True)
@@ -59,6 +71,9 @@ class VisorScript(QFrame):
 
     def dialecto(self) -> str:
         return "js" if self.rb_js.isChecked() else "python"
+
+    def mostrar_aviso_sin_cuenta(self, visible: bool) -> None:
+        self.lbl_sin_cuenta.setVisible(visible)
 
     def mostrar(self, script: str) -> None:
         self.texto.setPlainText(script)
