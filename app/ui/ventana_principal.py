@@ -400,6 +400,7 @@ class VentanaPrincipal(QMainWindow):
             self.lbl_preview.setText(_TEXTO_PREVIEW_INICIAL)
             self.lbl_preview.setToolTip("")
             tema.marcar(self.lbl_preview, "estado", "")
+        self._sincronizar_rango_inicial()
         self._sincronizar_preview_activo()
 
     def _configurar_project(self) -> None:
