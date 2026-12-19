@@ -207,6 +207,9 @@ QToolButton#chipEE::menu-indicator {{ image: none; width: 0px; }}
 QToolButton#chipEE:hover {{ background: {SUPERFICIE_ALTA}; }}
 QToolButton#chipEE[estado="ok"] {{ color: {ACENTO}; border-color: {ACENTO}; }}
 QToolButton#chipEE[estado="pendiente"] {{ color: {ADVERTENCIA}; border-color: {ADVERTENCIA}; }}
+QPushButton#avisoVersion {{ border-radius: 12px; padding: 4px 12px; font-size: 9pt; font-weight: 600;
+                 border: 1px solid {ACENTO}; background: {ACENTO}; color: {TEXTO_SOBRE_ACENTO}; }}
+QPushButton#avisoVersion:hover {{ background: {ACENTO_HOVER}; color: {TEXTO_SOBRE_ACENTO}; }}
 
 /* ---- Columnas y tarjetas ---- */
 QScrollArea#columnaForm {{ background: {FONDO}; border: none; }}

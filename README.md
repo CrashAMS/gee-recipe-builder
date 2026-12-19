@@ -121,6 +121,10 @@ La forma más rápida de probarla en Windows, sin instalar Python:
 Windows SmartScreen va a avisar en el primer arranque, porque el ejecutable no
 está firmado.
 
+La app no se actualiza sola. Al abrirla consulta el último release publicado en
+GitHub y, si hay uno más nuevo, muestra un aviso arriba con el link de descarga:
+bajás el zip nuevo y reemplazás la carpeta. La consulta no envía ningún dato tuyo.
+
 ## Requisitos
 
 - Python **3.11+** (solo para la instalación con Python)
