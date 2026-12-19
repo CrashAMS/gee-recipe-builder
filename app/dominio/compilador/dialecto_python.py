@@ -87,8 +87,13 @@ _VER_MAPA = ["# Para ver el resultado en un mapa (opcional): pip install geemap,
              "#   import geemap; m = geemap.Map(); m.centerObject(aoi); m.addLayer({capa}, {{}}, {nombre!r}); m"]
 
 
-def _ver_mapa(banda: str) -> list[str]:
-    return [_VER_MAPA[0], _VER_MAPA[1].format(capa=f"img.select({banda!r})", nombre=banda)]
+def _ver_mapa(banda: str, mapa: bool = True) -> list[str]:
+    codigo = _VER_MAPA[1].format(capa=f"img.select({banda!r})", nombre=banda)
+    if mapa:
+        return [_VER_MAPA[0], codigo]
+    # Apagado: nota de cuota + el mismo bloque; al sacar las `#` queda código sin sangría.
+    return ["# " + _c.NOTA_MAPA_APAGADO.format(marca="#"), _VER_MAPA[0],
+            "#" + codigo[1:].lstrip()]
 
 
 def _exportar(imagen: str, bandas: tuple[str, ...], tipo: DestinoSalida, escala: int, descripcion: str,
@@ -126,7 +131,7 @@ def _cola_salida(plan: PlanCompilacion) -> list[str]:
     s = plan.paso(TipoPaso.SALIDA)
     dif = plan.paso(TipoPaso.DIFERENCIA)
     primera = f"d{dif.indices[0]}" if dif else s.bandas[0]    # comparación: se muestra la diferencia
-    ver = _ver_mapa(primera)
+    ver = _ver_mapa(primera, plan.mapa)
     if s.tipo is DestinoSalida.PREVIEW:
         # Preview muestra solo el primer índice (F7 decide qué banda previsualizar).
         return [f"# Salida: vista previa. {_banda((primera,))}.getMapId(vis_params) -> tile URL", ""] + ver
@@ -354,5 +359,6 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
     return segs
 
 
-def compilar(r: Receta) -> str:
-    return unir(segmentos(construir_plan(r)))
+def compilar(r: Receta, mapa: bool = True) -> str:
+    """`mapa=False` (vista previa apagada en la app): el bloque geemap lleva la nota de cuota."""
+    return unir(segmentos(construir_plan(r, mapa)))

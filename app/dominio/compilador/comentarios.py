@@ -40,7 +40,13 @@ _VIS_TERRENO = {
 
 def vis_params(plan: PlanCompilacion, banda: str) -> tuple[float, float, list[str]]:
     """(min, max, paleta) razonables para previsualizar `banda` (índice o derivado de terreno)."""
-    if plan.paso(TipoPaso.TERRENO):
+    return vis_params_banda(banda, terreno=plan.paso(TipoPaso.TERRENO) is not None)
+
+
+def vis_params_banda(banda: str, terreno: bool = False) -> tuple[float, float, list[str]]:
+    """Igual que `vis_params` sin plan: lo usa el panel del mapa para su rango inicial, así
+    coincide con el que pinta el script (única fuente: esta tabla)."""
+    if terreno:
         return _VIS_TERRENO.get(banda, (0, 1, _PALETA_GENERICA))
     ind = cargar_catalogo().get(banda)
     dom = ind.application_domain if ind else ""
@@ -213,3 +219,7 @@ def texto_mapa(plan: PlanCompilacion) -> str:
     """Primera línea del comentario de `Map.addLayer`: índice o capa según la fuente."""
     otro = "otra capa" if plan.paso(TipoPaso.TERRENO) else "otro índice"
     return f"Muestra el resultado en el mapa. Para ver {otro}, cambiá el nombre de la banda;"
+
+
+NOTA_MAPA_APAGADO = ("Mapa desactivado (vista previa apagada en la app): mostrar esta capa usa cómputo de tu "
+                     "cuota de Earth Engine, más con cada zoom o paneo. Sacale las {marca} para verla.")

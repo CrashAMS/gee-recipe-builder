@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QThreadPool, QTimer
 
-from app.dominio.compilador import dialecto_js, dialecto_python
+from app.dominio.compilador import comentarios, dialecto_js, dialecto_python
 from app import recientes
 from app.dominio.errores import ColumnaTablaEnConflicto, DemasiadosPeriodos, RecetaJSONInvalida
 from app.dominio.periodos import periodos
@@ -47,6 +47,9 @@ _OPACIDAD_PREVIEW_DEFAULT = 85
 # el script en cada tecla bloquea el hilo GUI: se debouncea el visor.
 _DEBOUNCE_SCRIPT_MS = 300
 _FEATURES_DEBOUNCE_SCRIPT = 50
+_TIP_PREVIEW_OFF = "Activá la vista previa para usar esto."
+_TIP_BANDA = ("Índice (banda) que se previsualiza en el mapa; "
+              "se pueden descargar varios, el mapa muestra uno por vez")
 _SIN_ARMAR = object()  # centinela: _actualizar_script() sin argumento arma su propia receta
 # Títulos legibles para los errores que emiten los workers (el tipo es el nombre de la
 # excepción o una etiqueta: no se muestra). Sin entrada: el título base de cada camino.
@@ -191,8 +194,7 @@ class VentanaPrincipal(QMainWindow):
         self.btn_auto.setToolTip("Volver al rango automático (percentiles 2-98)")
         # Banda a previsualizar (F7): el preview es de UNA banda; por default indices[0].
         self.combo_banda = QComboBox()
-        self.combo_banda.setToolTip("Índice (banda) que se previsualiza en el mapa; "
-                                    "se pueden descargar varios, el mapa muestra uno por vez")
+        self.combo_banda.setToolTip(_TIP_BANDA)
         self.combo_banda.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_banda.setMinimumContentsLength(6)
@@ -340,6 +342,7 @@ class VentanaPrincipal(QMainWindow):
         self.spin_max.valueChanged.connect(self._on_rango_manual)
         self.btn_auto.clicked.connect(self._on_auto)
         self.slider_opacidad.valueChanged.connect(self._on_opacidad)
+        self._sincronizar_rango_inicial()
         self._sincronizar_paleta_dominio()
         # Recuperación de exports pendientes, diferida para no demorar la apertura.
         QTimer.singleShot(0, self, self._recuperar_exports)
@@ -397,6 +400,7 @@ class VentanaPrincipal(QMainWindow):
             self.lbl_preview.setText(_TEXTO_PREVIEW_INICIAL)
             self.lbl_preview.setToolTip("")
             tema.marcar(self.lbl_preview, "estado", "")
+        self._sincronizar_rango_inicial()
         self._sincronizar_preview_activo()
 
     def _configurar_project(self) -> None:
@@ -568,6 +572,7 @@ class VentanaPrincipal(QMainWindow):
         self._override_vis = False        # cambio de receta: el rango vuelve a automático
         self._ultimo_resultado = None
         self._repoblar_combo_banda()
+        self._sincronizar_rango_inicial()
         self._sincronizar_paleta_dominio()
         self._sincronizar_habilitacion_ejecutar()
 
@@ -627,15 +632,43 @@ class VentanaPrincipal(QMainWindow):
         # Con un solo índice no hay nada que elegir: queda el rótulo + el nombre, sin desplegable activo.
         self.lbl_banda.setVisible(bool(indices))
         self.combo_banda.setVisible(bool(indices))
-        self.combo_banda.setEnabled(len(bandas) > 1)
+        self.combo_banda.setEnabled(len(bandas) > 1 and self.chk_preview.isChecked())
 
     def _banda_preview(self) -> str | None:
         return self.combo_banda.currentData()
+
+    def _rango_inicial_banda(self) -> tuple[float, float] | None:
+        """Rango por defecto de la banda a ver: el mismo que usa el script (comentarios.vis_params_banda)."""
+        banda = self._banda_preview()
+        if not banda:
+            return None
+        if self.form._es_elev():
+            mn, mx, _ = comentarios.vis_params_banda(banda, terreno=True)
+        elif self.form.producto_actual() is Producto.COMPARACION:
+            base = indice_de_banda_comparacion(banda)
+            mn, mx, _ = (comentarios.vis_diferencia(base) if es_banda_diferencia(banda)
+                         else comentarios.vis_params_banda(base))
+        else:
+            mn, mx, _ = comentarios.vis_params_banda(banda)
+        return float(mn), float(mx)
+
+    def _sincronizar_rango_inicial(self) -> None:
+        """Sin vista previa calculada ni rango manual, los spin muestran el rango que pinta el script."""
+        if self._override_vis or self._ultimo_resultado is not None:
+            return
+        rango = self._rango_inicial_banda()
+        if rango is None:
+            return
+        for sp, v in ((self.spin_min, rango[0]), (self.spin_max, rango[1])):
+            sp.blockSignals(True)
+            sp.setValue(v)
+            sp.blockSignals(False)
 
     def _on_banda_cambiada(self) -> None:
         # Otra banda: el min/max anterior no vale; paleta al default de su dominio y re-preview.
         self._override_vis = False
         self._ultimo_resultado = None
+        self._sincronizar_rango_inicial()
         self._sincronizar_paleta_dominio()
         self._marcar_desactualizada()
 
@@ -677,6 +710,7 @@ class VentanaPrincipal(QMainWindow):
 
     def _on_auto(self) -> None:
         self._override_vis = False
+        self._sincronizar_rango_inicial()
         self._marcar_desactualizada()
 
     def _marcar_desactualizada(self, *_args) -> None:
@@ -704,12 +738,23 @@ class VentanaPrincipal(QMainWindow):
             self.lbl_preview.setText(_TEXTO_PREVIEW_INICIAL)
             self.lbl_preview.setToolTip("")
             tema.marcar(self.lbl_preview, "estado", "")
+        self._sincronizar_rango_inicial()
         self._sincronizar_preview_activo()
+        self._actualizar_script()    # con la vista previa apagada el script comenta el mapa
 
     def _sincronizar_preview_activo(self) -> None:
         """Estado visible del panel según activada / desactualizada / en vuelo."""
         activa = self.chk_preview.isChecked()
         self.btn_preview.setEnabled(activa and not self._preview_en_curso)
+        for w in (self.combo_paleta, self.spin_min, self.spin_max, self.btn_auto, self.slider_opacidad):
+            w.setEnabled(activa)
+        self.combo_banda.setEnabled(activa and self.combo_banda.count() > 1)
+        for w, tip in ((self.combo_paleta, "Paleta de colores del índice sobre el mapa"),
+                       (self.spin_min, "Mínimo del preview"), (self.spin_max, "Máximo del preview"),
+                       (self.btn_auto, "Volver al rango automático (percentiles 2-98)"),
+                       (self.slider_opacidad, "Transparencia del índice sobre el mapa base"),
+                       (self.combo_banda, _TIP_BANDA)):
+            w.setToolTip(tip if activa else _TIP_PREVIEW_OFF)
         resaltar = activa and self._preview_desactualizada
         tema.marcar(self.btn_preview, "variant", "primario" if resaltar else "")
         self.lbl_desactualizada.setVisible(resaltar and self._hubo_preview)
@@ -730,9 +775,9 @@ class VentanaPrincipal(QMainWindow):
             return
         try:
             if self.visor.dialecto() == "js":
-                script = dialecto_js.compilar(receta)
+                script = dialecto_js.compilar(receta, mapa=self.chk_preview.isChecked())
             else:
-                script = dialecto_python.compilar(receta)
+                script = dialecto_python.compilar(receta, mapa=self.chk_preview.isChecked())
         except Exception as e:  # noqa: BLE001 — un error de compilación se muestra, no crashea la UI
             script = f"// Error al compilar la receta: {e}"
         self.visor.mostrar(script)

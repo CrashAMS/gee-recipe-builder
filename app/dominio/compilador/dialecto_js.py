@@ -283,14 +283,23 @@ def _banda(bandas: tuple[str, ...]) -> str:
     return "img.select([" + ", ".join(f"'{b}'" for b in bandas) + "])"
 
 
+def _apagar_mapa(plan: PlanCompilacion, lineas: list[str]) -> list[str]:
+    """Vista previa apagada: las líneas `Map.*` salen comentadas, precedidas de una nota."""
+    if plan.mapa:
+        return lineas
+    nota = _c.NOTA_MAPA_APAGADO.format(marca="//")
+    return [f"// {nota}"] + [f"// {l}" if l.startswith("Map.") else l for l in lineas]
+
+
 def _mapa(plan: PlanCompilacion, imagen: str, banda: str) -> list[str]:
     """Muestra el resultado en el mapa del Code Editor: primer índice con paleta y rango por dominio."""
     mn, mx, paleta = _c.vis_params(plan, banda)
     pal = "[" + ", ".join(f"'{h}'" for h in paleta) + "]"
-    return [f"// {_c.texto_mapa(plan)}",
-            "// min y max fijan el rango de colores (son colores, no umbrales de severidad).",
-            "Map.centerObject(aoi);",
-            f"Map.addLayer({imagen}, {{min: {mn}, max: {mx}, palette: {pal}}}, '{banda}');"]
+    return _apagar_mapa(plan, [
+        f"// {_c.texto_mapa(plan)}",
+        "// min y max fijan el rango de colores (son colores, no umbrales de severidad).",
+        "Map.centerObject(aoi);",
+        f"Map.addLayer({imagen}, {{min: {mn}, max: {mx}, palette: {pal}}}, '{banda}');"])
 
 
 def _mapa_comparacion(plan: PlanCompilacion, dif: Diferencia) -> list[str]:
@@ -304,13 +313,13 @@ def _mapa_comparacion(plan: PlanCompilacion, dif: Diferencia) -> list[str]:
     vis = f"{{min: {mn}, max: {mx}, palette: {pal}}}"
     nota_dnbr = (["// dNBR = NBR antes - NBR después, con rango fijo -0,5 a 0,9 (no se ajusta a tu zona)."]
                  + [f"// {c}" for c in _c.comentario_dnbr()] if i == "NBR" else [])
-    return ["// Muestra la diferencia del primer índice: blanco = sin cambio. Las capas de antes y después",
+    return _apagar_mapa(plan, ["// Muestra la diferencia del primer índice: blanco = sin cambio. Las capas de antes y después",
             "// quedan apagadas; encendelas desde Layers para compararlas. Para ver otro índice, cambiá el nombre de la banda.",
             *nota_dnbr,
             "Map.centerObject(aoi);",
             f"Map.addLayer(antes.select('{i}'), {vis}, '{i} antes', false);",
             f"Map.addLayer(despues.select('{i}'), {vis}, '{i} después', false);",
-            f"Map.addLayer(img.select('d{i}'), {{min: {dmn:g}, max: {dmx:g}, palette: {dpal}}}, 'd{i}');"]
+            f"Map.addLayer(img.select('d{i}'), {{min: {dmn:g}, max: {dmx:g}, palette: {dpal}}}, 'd{i}');"])
 
 
 def _separados(archivos: str, bandas: tuple[str, ...]) -> bool:
@@ -632,5 +641,6 @@ def segmentos(plan: PlanCompilacion) -> list[Segmento]:
     return segs
 
 
-def compilar(r: Receta) -> str:
-    return unir(segmentos(construir_plan(r)))
+def compilar(r: Receta, mapa: bool = True) -> str:
+    """`mapa=False` (vista previa apagada en la app): Map.centerObject/addLayer salen comentados."""
+    return unir(segmentos(construir_plan(r, mapa)))
