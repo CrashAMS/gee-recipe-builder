@@ -166,6 +166,7 @@ Segmento = tuple[tuple[TipoPaso, ...], list[str]]
 @dataclass(frozen=True)
 class PlanCompilacion:
     pasos: tuple[Paso, ...]
+    mapa: bool = True   # False: el script emite Map.centerObject/addLayer comentados (vista previa apagada)
 
     @property
     def tipos(self) -> tuple[TipoPaso, ...]:
@@ -176,7 +177,7 @@ class PlanCompilacion:
         return next((p for p in self.pasos if p.tipo_paso is tipo), None)
 
 
-def construir_plan(r: Receta) -> PlanCompilacion:
+def construir_plan(r: Receta, mapa: bool = True) -> PlanCompilacion:
     """Orden fijo: Fuente → FiltroFechas → FiltroNubes? → Mascara? → Escala →
     Indices → (Reductor → Salida | Reductor → Tabla | Serie | Reductor → Diferencia → Salida,
     con FiltroFechas llevando los dos períodos). Levanta FiltroNubesNoDisponible
@@ -184,7 +185,7 @@ def construir_plan(r: Receta) -> PlanCompilacion:
     TablaSinPoligonos / ColumnaTablaEnConflicto."""
     nombres = tuple(r.indices)
     if _elev.es_elevacion(r.fuente):
-        return _plan_elevacion(r, nombres)
+        return _plan_elevacion(r, nombres, mapa)
     prop_nubes = prop_nubes_filtro(r)
     comparar = r.producto is Producto.COMPARACION
     pasos: list[Paso] = [Fuente(r.sensor, copy.deepcopy(r.geometria)),
@@ -221,10 +222,10 @@ def construir_plan(r: Receta) -> PlanCompilacion:
     else:
         pasos += [Reductor(r.composicion),
                   Salida(r.salida, r.escala, nombres, nombre_bandas(nombres), r.archivos)]
-    return PlanCompilacion(tuple(pasos))
+    return PlanCompilacion(tuple(pasos), mapa)
 
 
-def _plan_elevacion(r: Receta, nombres: tuple[str, ...]) -> PlanCompilacion:
+def _plan_elevacion(r: Receta, nombres: tuple[str, ...], mapa: bool = True) -> PlanCompilacion:
     """Fuente(DEM) → Terreno (+clip) → Salida | Tabla. Sin fechas, nubes, máscara ni reductor."""
     dem = _elev.validar_dem(r.sensor)
     pasos: list[Paso] = [Fuente(dem.id_gee, copy.deepcopy(r.geometria)), Terreno(dem.id, nombres)]
@@ -236,7 +237,7 @@ def _plan_elevacion(r: Receta, nombres: tuple[str, ...]) -> PlanCompilacion:
                            f"tabla_{nombre_bandas(nombres)}"))
     else:
         pasos.append(Salida(r.salida, r.escala, nombres, nombre_bandas(nombres), r.archivos))
-    return PlanCompilacion(tuple(pasos))
+    return PlanCompilacion(tuple(pasos), mapa)
 
 
 def verificar_tipos(plan: PlanCompilacion, soportados: Iterable[TipoPaso]) -> None:
