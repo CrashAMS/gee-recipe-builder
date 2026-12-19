@@ -1,14 +1,20 @@
-"""Preview del índice: getMapId → PreviewResultado, con auto-ajuste de la paleta al rango real.
+"""Preview del índice: UNA imagen PNG del AOI (computePixels) → PreviewResultado, con auto-ajuste
+de la paleta al rango real.
 
-El getMapId corre en un worker de fondo (`WorkerPreview` en `app.ui.workers`, sobre
+Antes se pedían mosaicos (getMapId): cada paneo/zoom recalculaba mosaicos en Earth Engine. Ahora
+se pide una sola imagen del bbox del AOI por actualización y el mapa la dibuja como `imageOverlay`:
+zoom y paneo son locales. La llamada va dentro de `uso.medir()` (el costo se cuenta).
+
+El pedido corre en un worker de fondo (`WorkerPreview` en `app.ui.workers`, sobre
 QThreadPool — el mismo patrón que la descarga de F2, robusto y ya probado). Todo el
-pipeline GEE (auth + construir imagen + stretch + getMapId) corre en ese único hilo:
-partirlo entre dos hilos cuelga `getMapId` indefinidamente (visto en vivo).
+pipeline GEE (auth + construir imagen + stretch + computePixels) corre en ese único hilo:
+partirlo entre dos hilos cuelga las llamadas a EE (visto en vivo con getMapId).
 
 Este módulo expone solo las funciones puras de armado del preview; el worker Qt vive
 en `app.ui.workers` para no arrastrar dependencia de UI acá."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 # Paleta default (decisión #13). El min/max se AUTO-AJUSTA al rango real del índice por
@@ -21,6 +27,12 @@ VIS_PARAMS_DEFAULT = {"min": 0, "max": 1, "palette": ["white", "green"]}
 # Escala (m) del reduceRegion que estima el rango para el stretch. Grosera a propósito:
 # el preview solo necesita un min/max aproximado, no precisión — así es rápido.
 _ESCALA_STRETCH_M = 100
+
+# Lado mayor (px) de la imagen del preview; el menor sale de la proporción del AOI. Tope: además
+# nunca se pide más resolución que la escala de la receta (más pixeles que eso es cómputo tirado).
+LADO_MAYOR_PX = 1500
+_LADO_MINIMO_PX = 64
+_RADIO_TIERRA_M = 6378137.0   # esfera de Web Mercator (EPSG:3857), la del mapa Leaflet
 
 # Paletas predefinidas (solo UI: no entran en Receta ni en los scripts). Hex sin '#' (formato GEE).
 PALETAS: dict[str, list[str]] = {
@@ -59,12 +71,14 @@ _PALETA_POR_DERIVADO = {
 
 @dataclass(frozen=True)
 class PreviewResultado:
-    """Lo que el worker entrega a la UI: tiles + el vis realmente usado + si el rango
-    es el estimado por percentiles (False = fallback/override, no es un rango medido)."""
-    url: str
+    """Lo que el worker entrega a la UI: la imagen PNG + sus límites + el vis realmente usado +
+    si el rango es el estimado por percentiles (False = fallback/override, no es un rango medido)."""
+    png: bytes
+    bounds: tuple[float, float, float, float]   # (oeste, sur, este, norte), grados
     vis: dict
     estirado: bool
     nota: str = ""      # nota de leyenda propia (p. ej. dX con rango fijo del dominio); "" = la decide la UI
+    eecu_s: float | None = None   # cómputo EE de la actualización (None = no se pudo medir)
 
 
 def etiqueta_paleta(nombre: str) -> str:
@@ -168,12 +182,59 @@ def simetrizar_vis(vis: dict) -> dict:
     return {**vis, "min": -m, "max": m}
 
 
-def url_tiles_para(imagen, vis_params: dict | None = None, auto_stretch: bool = True,
-                   simetrico: bool = False) -> PreviewResultado:
-    """Dada una ee.Image ya compuesta, devuelve `PreviewResultado(url, vis, estirado)` con la
-    URL de tiles (`tile_fetcher.url_format`) lista para `L.tileLayer`. Con `auto_stretch`
-    estira min/max por percentiles; sin él (override manual) usa `vis_params` tal cual y
-    `estirado` queda False. Debe llamarse dentro del worker (hace I/O de red)."""
+def _puntos(coords):
+    """Itera los pares [lon, lat] de un `coordinates` de GeoJSON de cualquier profundidad."""
+    if coords and isinstance(coords[0], (int, float)):
+        yield coords[0], coords[1]
+    else:
+        for c in coords:
+            yield from _puntos(c)
+
+
+def bbox_de_geometria(geometria: dict) -> tuple[float, float, float, float]:
+    """(oeste, sur, este, norte) de un GeoJSON dict (Polygon, MultiPolygon…)."""
+    pts = list(_puntos(geometria["coordinates"]))
+    if not pts:
+        raise ValueError("La zona no tiene coordenadas.")
+    lons, lats = [p[0] for p in pts], [p[1] for p in pts]
+    return min(lons), min(lats), max(lons), max(lats)
+
+
+def _mercator(lon: float, lat: float) -> tuple[float, float]:
+    lat = max(-85.0, min(85.0, lat))
+    return (_RADIO_TIERRA_M * math.radians(lon),
+            _RADIO_TIERRA_M * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)))
+
+
+def grilla_preview(bounds: tuple[float, float, float, float], escala: float | None = None,
+                   lado_mayor: int = LADO_MAYOR_PX) -> dict:
+    """Grilla (EPSG:3857, la proyección de Leaflet: la imagen cae exacta bajo el `imageOverlay`)
+    para `ee.data.computePixels`. Lado mayor = `lado_mayor` px, el menor respeta la proporción;
+    con `escala` (m) no se pide más resolución que esa (ver LADO_MAYOR_PX)."""
+    oeste, sur, este, norte = bounds
+    x0, y0 = _mercator(oeste, sur)
+    x1, y1 = _mercator(este, norte)
+    ancho_m, alto_m = max(x1 - x0, 1e-9), max(y1 - y0, 1e-9)
+    lado = lado_mayor
+    if escala and escala > 0:
+        suelo_m = max(ancho_m, alto_m) * math.cos(math.radians((sur + norte) / 2))   # mercator infla con la latitud
+        lado = min(lado, max(_LADO_MINIMO_PX, math.ceil(suelo_m / escala)))
+    if ancho_m >= alto_m:
+        w, h = lado, max(1, round(lado * alto_m / ancho_m))
+    else:
+        w, h = max(1, round(lado * ancho_m / alto_m)), lado
+    return {"dimensions": {"width": w, "height": h},
+            "affineTransform": {"scaleX": ancho_m / w, "shearX": 0, "translateX": x0,
+                                "shearY": 0, "scaleY": -alto_m / h, "translateY": y1},
+            "crsCode": "EPSG:3857"}
+
+
+def imagen_png_para(imagen, geometria: dict, vis_params: dict | None = None, auto_stretch: bool = True,
+                    simetrico: bool = False, escala: float | None = None) -> PreviewResultado:
+    """Dada una ee.Image ya compuesta y el GeoJSON del AOI, devuelve `PreviewResultado` con UNA imagen
+    PNG del bbox del AOI (`visualize` + `computePixels`). Con `auto_stretch` estira min/max por
+    percentiles; sin él (override manual) usa `vis_params` tal cual y `estirado` queda False.
+    Debe llamarse dentro del worker (hace I/O de red)."""
     import ee
 
     imagen = ee.Image(imagen)
@@ -183,5 +244,8 @@ def url_tiles_para(imagen, vis_params: dict | None = None, auto_stretch: bool = 
         vis, estirado = estirar_vis_al_rango(imagen, vis)
         if simetrico and estirado:
             vis = simetrizar_vis(vis)      # máx(|p2|, |p98|): el blanco queda en 0
-    url = imagen.getMapId(vis)["tile_fetcher"].url_format   # patrón exacto de geemap
-    return PreviewResultado(url=url, vis=vis, estirado=estirado)
+    bounds = bbox_de_geometria(geometria)
+    visual = imagen.visualize(**vis).clip(ee.Geometry(geometria))   # fuera de la zona: transparente
+    png = ee.data.computePixels({"expression": visual, "fileFormat": "PNG",
+                                 "grid": grilla_preview(bounds, escala)})
+    return PreviewResultado(png=bytes(png), bounds=bounds, vis=vis, estirado=estirado)

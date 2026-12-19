@@ -247,7 +247,6 @@ def ventana(qtbot, mapa_stub, monkeypatch, tmp_path):
     qtbot.addWidget(v)
     solo(v.form, "NDVI")
     _bbox(v.form)
-    v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()
     return v
 

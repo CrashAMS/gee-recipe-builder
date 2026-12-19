@@ -57,10 +57,12 @@ function limpiarBBox() {
   if (!map) return;
   if (capaBBox) { map.removeLayer(capaBBox); capaBBox = null; }
 }
-function cargarPreview(urlFormat, vis) {
+// Una sola imagen (data URL PNG) sobre los límites del AOI: zoom/paneo son locales, sin pedidos a EE.
+// limites = [[sur, oeste], [norte, este]]
+function cargarPreview(urlImagen, limites, vis) {
   if (!map) return;
   if (capaPreview) map.removeLayer(capaPreview);
-  capaPreview = L.tileLayer(urlFormat, { maxZoom: 20, opacity: opacidadPreview }).addTo(map);
+  capaPreview = L.imageOverlay(urlImagen, limites, { opacity: opacidadPreview, interactive: false }).addTo(map);
   if (vis) mostrarLeyenda(vis); else limpiarLeyenda();
 }
 function limpiarPreview() {

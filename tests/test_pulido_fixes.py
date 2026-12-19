@@ -26,7 +26,6 @@ def ventana(qtbot, mapa_stub, monkeypatch, tmp_path):
     qtbot.addWidget(v)
     from tests.helpers_indices import indice_inicial
     indice_inicial(v)
-    v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()
     v.form.selector_aoi.tipo.setCurrentIndex(2)
     for k, val in [("oeste", -59.0), ("sur", -35.0), ("este", -58.0), ("norte", -34.0)]:

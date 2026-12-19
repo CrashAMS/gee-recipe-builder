@@ -16,7 +16,6 @@ def ventana(qtbot, mapa_stub, monkeypatch):
     monkeypatch.setattr(sys, "excepthook", lambda *a: errores.append(a))   # slots sin excepciones
     v = VentanaPrincipal()
     qtbot.addWidget(v)
-    v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()
     v._errores_slots = errores
     return v

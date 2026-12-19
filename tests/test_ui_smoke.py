@@ -134,29 +134,32 @@ def _receta_bbox_lista(ventana):
 
 def test_on_preview_ok_pasa_vis_al_stub(ventana):
     from app.mapa.preview import PreviewResultado
-    res = PreviewResultado("https://t/{z}", {"min": 0.1, "max": 0.9, "palette": ["FFFFFF", "green"]}, True)
+    res = PreviewResultado(b"png", (-59.0, -35.0, -58.0, -34.0),
+                           {"min": 0.1, "max": 0.9, "palette": ["FFFFFF", "green"]}, True)
     ventana._banda_en_vuelo = "NDVI"
     ventana._on_preview_ok(res)
-    url, vis = ventana._mapa.previews_cargados[-1]
-    assert url == "https://t/{z}"
+    png, bounds, vis = ventana._mapa.previews_cargados[-1]
+    assert png == b"png" and bounds == (-59.0, -35.0, -58.0, -34.0)
     assert vis["palette"] == ["#FFFFFF", "green"] and (vis["min"], vis["max"]) == (0.1, 0.9)
     assert vis["nota"].startswith("colores ajustados a los percentiles 2–98 de la zona")
     assert "no indican severidad" in vis["nota"]
     assert vis["nota_aviso"] is False and vis["titulo"] == "NDVI"
     assert (ventana.spin_min.value(), ventana.spin_max.value()) == (0.1, 0.9)
-    ventana._on_preview_ok(PreviewResultado("u", {"min": 0, "max": 1, "palette": ["white"]}, False))
-    ultima = ventana._mapa.previews_cargados[-1][1]
+    ventana._on_preview_ok(PreviewResultado(b"", (0, 0, 1, 1), {"min": 0, "max": 1, "palette": ["white"]}, False))
+    ultima = ventana._mapa.previews_cargados[-1][2]
     assert ultima["nota"].startswith("rango fijo") and ultima["nota_aviso"] is True
 
 
-def test_cambiar_paleta_relanza_worker_con_vis_params(ventana, qtbot, monkeypatch):
+def test_cambiar_paleta_y_boton_lanzan_worker_con_vis_params(ventana, qtbot, monkeypatch):
     from app.mapa.preview import PALETAS, PreviewResultado
     lanzados = []
     monkeypatch.setattr(ventana.pool, "start", lambda w: lanzados.append(w))
     _receta_bbox_lista(ventana)
-    ventana._on_preview_ok(PreviewResultado("u", {"min": 0.2, "max": 0.7, "palette": ["white"]}, True))
+    ventana._on_preview_ok(PreviewResultado(b"", (0, 0, 1, 1), {"min": 0.2, "max": 0.7, "palette": ["white"]}, True))
     ventana.combo_paleta.setCurrentIndex(ventana.combo_paleta.findData("agua"))
-    qtbot.waitUntil(lambda: len(lanzados) == 1, timeout=3000)
+    assert lanzados == [] and ventana._preview_desactualizada     # cambiar la paleta no calcula
+    ventana.btn_preview.click()
+    assert len(lanzados) == 1
     w = lanzados[0]
     assert w.vis_params == {"min": 0.2, "max": 0.7, "palette": PALETAS["agua"]}
 
@@ -165,15 +168,18 @@ def test_override_manual_y_auto(ventana, qtbot, monkeypatch):
     lanzados = []
     monkeypatch.setattr(ventana.pool, "start", lambda w: lanzados.append(w))
     _receta_bbox_lista(ventana)
-    ventana._debounce_preview.stop()
     ventana.spin_min.setValue(0.3)
     ventana.spin_max.setValue(0.6)
-    qtbot.waitUntil(lambda: len(lanzados) == 1, timeout=3000)
+    qtbot.wait(1000)
+    assert lanzados == []                       # cambiar el rango NO calcula: hay que usar el botón
+    ventana.btn_preview.click()
+    assert len(lanzados) == 1
     assert (lanzados[0].vis_params["min"], lanzados[0].vis_params["max"]) == (0.3, 0.6)
-    ventana._preview_en_curso = False
+    ventana._on_preview_fin()                   # termina el primero
     ventana.btn_auto.click()
-    qtbot.waitUntil(lambda: len(lanzados) == 2, timeout=3000)
-    assert lanzados[1].vis_params is None
+    assert len(lanzados) == 1
+    ventana.btn_preview.click()
+    assert len(lanzados) == 2 and lanzados[1].vis_params is None
 
 
 def test_cargar_receta_limpia_filtro_del_buscador(ventana):
@@ -358,41 +364,14 @@ def test_cargar_receta_restaura_producto_y_periodo_sin_aviso(ventana, qtbot):
     assert f.receta_actual() == r
 
 
-# ---- B1: refresco de preview reencolado; B2: disparo automático sin OAuth ----
-def test_preview_descartado_en_vuelo_se_reencola(ventana):
+# ---- Vista previa: resultado de otro estado se descarta ----
+def test_preview_descartado_en_vuelo_no_se_pinta(ventana):
     ventana._preview_en_curso = True
-    ventana._lanzar_preview(interactivo=False)
-    assert ventana._preview_pendiente
-    ventana._on_preview_ok(object())      # resultado de la receta vieja: se descarta
-    assert ventana._ultimo_resultado is None
-    ventana._debounce_preview.stop()
+    ventana._preview_descartar = True      # p. ej. cambió el proyecto mientras se calculaba
+    ventana._on_preview_ok(object())
+    assert ventana._ultimo_resultado is None and ventana._mapa.previews_cargados == []
     ventana._on_preview_fin()
-    assert not ventana._preview_pendiente and ventana._debounce_preview.isActive()
-
-
-def test_preview_automatico_sin_sesion_no_abre_oauth(ventana, monkeypatch):
-    from app.gee import auth, config
-    lanzados = []
-    monkeypatch.setattr(ventana.pool, "start", lanzados.append)
-    ventana.form.selector_aoi.tipo.setCurrentIndex(2)
-    for k, val in [("oeste", -59.0), ("sur", -35.0), ("este", -58.0), ("norte", -34.0)]:
-        ventana.form.selector_aoi._bbox[k].setValue(val)
-    ventana._lanzar_preview(interactivo=False)
-    w = lanzados[-1]
-    assert w.interactivo is False
-
-    def oauth(p=None):
-        raise AssertionError("un disparo automático no debe abrir OAuth")
-    con_lock = []
-    monkeypatch.setattr(auth, "asegurar_sesion", oauth)
-    monkeypatch.setattr(config, "leer_project", lambda: "proj")
-    monkeypatch.setattr(auth, "intentar_inicializar",
-                        lambda p: con_lock.append(workers._LOCK_SESION.locked()) or False)
-    errores, fin = [], []
-    w.senales.error.connect(lambda t, m: errores.append(t))
-    w.senales.finalizado.connect(lambda: fin.append(1))
-    workers.WorkerPreview.run(w)
-    assert con_lock == [True] and errores == [] and fin == [1]
+    assert not ventana._preview_descartar and not ventana._preview_en_curso
 
 
 # ---------- preview: opacidad, errores sin modal, RdYlGn ----------
@@ -409,18 +388,15 @@ def test_error_del_auto_preview_no_abre_modal(ventana, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
     modales = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: modales.append(a))
-    ventana._preview_interactivo = False
     ventana._on_preview_error("ColeccionVacia", "No hay imágenes de X entre A y B.\n\nProbá…")
-    assert modales == []
-    assert "No hay imágenes" in ventana.lbl_preview.text()
-    assert "Probá" in ventana.lbl_preview.toolTip()
+    assert len(modales) == 1 and "Probá" in modales[0][2]
+    assert "ver detalle" in ventana.lbl_preview.text()
 
 
 def test_error_del_preview_por_boton_abre_modal_con_titulo_legible(ventana, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
     modales = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: modales.append(a))
-    ventana._preview_interactivo = True
     ventana._on_preview_error("ColeccionVacia", "No hay imágenes.")
     assert modales and modales[0][1] == "No hay imágenes para esta búsqueda"
 
@@ -428,14 +404,6 @@ def test_error_del_preview_por_boton_abre_modal_con_titulo_legible(ventana, monk
 def test_paleta_rdylgn_disponible_con_nombre_legible(ventana):
     pos = ventana.combo_paleta.findData("RdYlGn")
     assert pos >= 0 and ventana.combo_paleta.itemText(pos) == "Rojo-amarillo-verde"
-
-
-def test_pedido_interactivo_encolado_se_relanza_interactivo(ventana, monkeypatch):
-    lanzados = []
-    monkeypatch.setattr(ventana, "_lanzar_preview", lambda interactivo: lanzados.append(interactivo))
-    ventana._preview_pendiente, ventana._pendiente_interactivo = True, True
-    ventana._on_preview_fin()
-    assert lanzados == [True] and not ventana._pendiente_interactivo
 
 
 def test_titulos_de_error_sin_nombres_de_clase():

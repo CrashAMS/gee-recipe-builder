@@ -17,7 +17,6 @@ def ventana(qtbot, mapa_stub, monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     v = VentanaPrincipal()
     qtbot.addWidget(v)
-    v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()
     return v
 

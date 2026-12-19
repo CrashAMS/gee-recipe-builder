@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QScrollArea, QSplitter,
     QPushButton, QLabel, QFileDialog, QInputDialog, QMessageBox,
-    QComboBox, QDoubleSpinBox, QHBoxLayout, QSlider, QFrame, QSizePolicy,
+    QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QSlider, QFrame, QSizePolicy,
 )
 from PySide6.QtCore import Qt, QThreadPool, QTimer
 
@@ -39,8 +39,7 @@ from app.ui.workers import (
     WorkerTabla, WorkerValidarProject,
 )
 
-# Debounce del auto-refresh de preview al cambiar la receta (decisión #6 F3b):
-# regenerar mapid en cada cambio, pero sin saturar GEE en cada tecla/spin.
+# Debounce del conteo de escenas al cambiar la receta (el preview ya no se auto-refresca: es manual).
 _DEBOUNCE_PREVIEW_MS = 800
 # Opacidad inicial de la capa del preview (%). Duplicada a propósito en mapa.js (`opacidadPreview`).
 _OPACIDAD_PREVIEW_DEFAULT = 85
@@ -79,7 +78,14 @@ _TEXTO_COMPARACION = {
     Salida.DRIVE: "Ejecutalo por mí  ·  comparación a Drive / Cloud",
     Salida.PREVIEW: "Ejecutalo por mí  ·  comparación en el mapa",
 }
-_TEXTO_PREVIEW_INICIAL = "Completá la receta y refrescá para ver el índice sobre el mapa."
+_TEXTO_PREVIEW_INICIAL = "Completá la receta y actualizá la vista previa para ver el índice sobre el mapa."
+_TEXTO_PREVIEW_DESACTIVADA = "Vista previa desactivada: no usa cómputo de Earth Engine."
+_TEXTO_PREVIEW_DESACTUALIZADA = "La receta cambió: actualizá la vista previa"
+_TEXTO_PREVIEW_GASTO = ("Cada actualización usa cómputo de tu cuota de Earth Engine "
+                        "(más con períodos largos o áreas grandes).")
+_TOOLTIP_EECU = ("Segundos de cómputo (EECU): suman todas las máquinas de Earth Engine que trabajan en "
+                 "paralelo, no es tiempo de reloj.\nEl plan gratuito (Community) trae 150 h por mes.")
+_TEXTO_BTN_PREVIEW = "Actualizar vista previa"
 _TEXTO_PROJECT = ("GEE requiere un Cloud project (gratis para uso no comercial).\n"
                   "Registrate en code.earthengine.google.com/register y pegá acá el project ID:")
 _MENSAJE_LISTO = "Listo. Armá la receta: el script se actualiza en vivo."
@@ -146,8 +152,24 @@ class VentanaPrincipal(QMainWindow):
 
         # --- Mapa interactivo (F3b): ocupa todo el alto; abajo, controles del preview ---
         self._mapa = WidgetMapa()
-        self.btn_preview = QPushButton("Refrescar preview")
-        self.btn_preview.clicked.connect(lambda: self._lanzar_preview(interactivo=True))
+        self.btn_preview = QPushButton(_TEXTO_BTN_PREVIEW)
+        self.btn_preview.clicked.connect(lambda: self._lanzar_preview())
+        # Vista previa activable: desactivada no hace ninguna llamada a Earth Engine (preferencia persistida).
+        self.chk_preview = QCheckBox("Vista previa")
+        self.chk_preview.setToolTip("Mostrar el índice sobre el mapa. Cada actualización usa cómputo de "
+                                    "Earth Engine; desactivala para no gastar nada.\n" + _TOOLTIP_EECU)
+        self.chk_preview.setChecked(config.leer_preview_activo())
+        # Explicación del gasto, siempre visible (no solo tooltip).
+        self.lbl_gasto = QLabel(_TEXTO_PREVIEW_GASTO)
+        self.lbl_gasto.setWordWrap(True)
+        self.lbl_gasto.setProperty("rol", "ayuda")
+        self.lbl_gasto.setToolTip(_TOOLTIP_EECU)
+        self.lbl_desactualizada = QLabel(_TEXTO_PREVIEW_DESACTUALIZADA)
+        self.lbl_desactualizada.setProperty("nivel", "aviso")
+        self.lbl_desactualizada.setVisible(False)
+        self.lbl_costo = QLabel("")
+        self.lbl_costo.setProperty("rol", "secundario")
+        self.lbl_costo.setToolTip(_TOOLTIP_EECU)
         # Feedback del preview: sin esto, éxito/error del worker solo van a stdout y el
         # usuario no tiene forma de saber si el tile se cargó o falló.
         self.lbl_preview = QLabel(_TEXTO_PREVIEW_INICIAL)
@@ -200,8 +222,12 @@ class VentanaPrincipal(QMainWindow):
         fila_vis.addSpacing(6)
         fila_vis.addWidget(_etiqueta("Paleta"))
         fila_vis.addWidget(self.combo_paleta, 1)
-        fila_vis.addSpacing(6)
-        fila_vis.addWidget(self.btn_preview)
+        fila_preview = QHBoxLayout()
+        fila_preview.setSpacing(8)
+        fila_preview.addWidget(self.chk_preview)
+        fila_preview.addWidget(self.btn_preview)
+        fila_preview.addWidget(self.lbl_costo)
+        fila_preview.addStretch()
         fila_rango = QHBoxLayout()
         fila_rango.setSpacing(8)
         fila_rango.addWidget(_etiqueta("Rango"))
@@ -221,6 +247,9 @@ class VentanaPrincipal(QMainWindow):
         lay_mapa.addWidget(self._mapa, 1)
         lay_mapa.addLayout(fila_vis)
         lay_mapa.addLayout(fila_rango)
+        lay_mapa.addLayout(fila_preview)
+        lay_mapa.addWidget(self.lbl_gasto)
+        lay_mapa.addWidget(self.lbl_desactualizada)
         lay_mapa.addWidget(self.lbl_preview)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -281,21 +310,17 @@ class VentanaPrincipal(QMainWindow):
         self._mapa.aoi_borrada.connect(lambda: self.form.selector_aoi.set_geometria_dibujada(None))
         self.form.selector_aoi.bbox_dibujable.connect(self._mostrar_bbox_en_mapa)
 
-        # --- Wiring preview (F3b): auto-refresh debounced en cada cambio de receta
-        # (decisión #6, evita regenerar el mapid en cada tecla) + botón manual ---
-        # `_preview_en_curso` evita lanzar previews solapados: WorkerPreview corre en el
-        # pool y `finalizado` lo baja siempre (éxito o error), así el flag nunca se traba.
+        # --- Wiring preview: SOLO manual (botón). Un cambio de receta o de los controles del preview
+        # no llama a Earth Engine: marca la vista previa como desactualizada y resalta el botón.
+        # `_preview_en_curso` evita lanzar previews solapados: `finalizado` lo baja siempre.
         self._preview_en_curso = False
-        self._preview_pendiente = False  # B1: pedido descartado con otro en vuelo → se reencola
-        self._pendiente_interactivo = False  # algún pedido encolado vino del botón
-        self._preview_interactivo = False    # origen del lanzamiento en vuelo (decide modal o no)
+        self._preview_descartar = False  # el resultado en vuelo es de otro proyecto/estado: se tira
         self._banda_en_vuelo: str | None = None
-        self._preview_resuelto = False   # ok/error llegó; si no, fue un disparo sin sesión
-        self._debounce_preview = QTimer(self)
-        self._debounce_preview.setSingleShot(True)
-        self._debounce_preview.setInterval(_DEBOUNCE_PREVIEW_MS)
-        self._debounce_preview.timeout.connect(lambda: self._lanzar_preview(interactivo=False))
-        self.form.cambiado.connect(self._debounce_preview.start)
+        self._preview_resuelto = False
+        self._preview_desactualizada = False
+        self.form.cambiado.connect(self._marcar_desactualizada)
+        self.chk_preview.toggled.connect(self._on_preview_toggled)
+        self._sincronizar_preview_activo()
         # Conteo de escenas (F4): debounce propio + token de generación (sin flag anti-solape):
         # cada lanzamiento incrementa `_gen_conteo` y se descarta toda respuesta con token viejo.
         self._gen_conteo = 0
@@ -364,11 +389,14 @@ class VentanaPrincipal(QMainWindow):
         self.form.lbl_conteo.setText("")
         tema.marcar(self.form.lbl_conteo, "nivel", "")
         if self._preview_en_curso:      # su resultado es del proyecto viejo: se descarta
-            self._preview_pendiente = True
-            self._pendiente_interactivo = False
-        self.lbl_preview.setText(_TEXTO_PREVIEW_INICIAL)
-        self.lbl_preview.setToolTip("")
-        tema.marcar(self.lbl_preview, "estado", "")
+            self._preview_descartar = True
+        self.lbl_costo.setText("")
+        self._preview_desactualizada = False
+        if self.chk_preview.isChecked():
+            self.lbl_preview.setText(_TEXTO_PREVIEW_INICIAL)
+            self.lbl_preview.setToolTip("")
+            tema.marcar(self.lbl_preview, "estado", "")
+        self._sincronizar_preview_activo()
 
     def _configurar_project(self) -> None:
         if self._validando_project:
@@ -608,7 +636,7 @@ class VentanaPrincipal(QMainWindow):
         self._override_vis = False
         self._ultimo_resultado = None
         self._sincronizar_paleta_dominio()
-        self._debounce_preview.start()
+        self._marcar_desactualizada()
 
     def _sincronizar_paleta_dominio(self) -> None:
         """La paleta vuelve al default del dominio solo si el dominio de la banda previsualizada cambió."""
@@ -640,15 +668,54 @@ class VentanaPrincipal(QMainWindow):
         # cambia la paleta del próximo stretch automático.
         if self._ultimo_resultado is not None:
             self._override_vis = True
-        self._debounce_preview.start()
+        self._marcar_desactualizada()
 
     def _on_rango_manual(self) -> None:
         self._override_vis = True
-        self._debounce_preview.start()
+        self._marcar_desactualizada()
 
     def _on_auto(self) -> None:
         self._override_vis = False
-        self._debounce_preview.start()
+        self._marcar_desactualizada()
+
+    def _marcar_desactualizada(self, *_args) -> None:
+        """La receta o un control del preview cambió desde la última actualización: no se calcula nada,
+        solo se resalta el botón y se avisa (con la vista previa desactivada no hay nada que avisar)."""
+        if self._preview_desactualizada or not self.chk_preview.isChecked():
+            return
+        self._preview_desactualizada = True
+        self._sincronizar_preview_activo()
+
+    def _on_preview_toggled(self, activa: bool) -> None:
+        try:
+            config.guardar_preview_activo(activa)
+        except OSError as e:     # la preferencia no se pudo guardar: sigue valiendo en esta sesión
+            self.statusBar().showMessage(f"No se pudo guardar la preferencia de vista previa: {e}", 8000)
+        if not activa:
+            self._mapa.limpiar_preview()
+            self._ultimo_resultado = None
+            self.lbl_costo.setText("")
+            self._preview_desactualizada = False
+            if self._preview_en_curso:
+                self._preview_descartar = True
+        else:
+            self._preview_desactualizada = True    # lo que había en el mapa ya no se ve: hay que pedirla
+            self.lbl_preview.setText(_TEXTO_PREVIEW_INICIAL)
+            self.lbl_preview.setToolTip("")
+            tema.marcar(self.lbl_preview, "estado", "")
+        self._sincronizar_preview_activo()
+
+    def _sincronizar_preview_activo(self) -> None:
+        """Estado visible del panel según activada / desactualizada / en vuelo."""
+        activa = self.chk_preview.isChecked()
+        self.btn_preview.setEnabled(activa and not self._preview_en_curso)
+        resaltar = activa and self._preview_desactualizada
+        tema.marcar(self.btn_preview, "variant", "primario" if resaltar else "")
+        self.lbl_desactualizada.setVisible(resaltar)
+        if not activa:
+            self.lbl_preview.setText(_TEXTO_PREVIEW_DESACTIVADA)
+            self.lbl_preview.setToolTip("")
+            tema.marcar(self.lbl_preview, "estado", "ok")
 
     def _on_debounce_script(self) -> None:
         receta, self._receta_script_pendiente = self._receta_script_pendiente, None
@@ -698,9 +765,14 @@ class VentanaPrincipal(QMainWindow):
             # FIX-5 (mini-roadmap post-audit de cierre): el combo "Salida" ya
             # ofrecía "Preview en mapa" pero el botón Ejecutar seguía yendo
             # por el flujo de descarga a disco. Reusa el mismo camino que el
-            # botón "Refrescar preview" del panel de mapa (F3b) — misma receta,
+            # botón "Actualizar vista previa" del panel de mapa — misma receta,
             # mismo WorkerPreview, mismo feedback en `lbl_preview`.
-            self._lanzar_preview(interactivo=True)
+            if not self.chk_preview.isChecked():
+                QMessageBox.information(self, "Vista previa desactivada",
+                                        "La vista previa está desactivada para no gastar cómputo de Earth "
+                                        "Engine. Activala con la casilla «Vista previa» del panel del mapa.")
+                return
+            self._lanzar_preview()
             return
 
         destino = self._pedir_destino_tif(receta)
@@ -928,31 +1000,27 @@ class VentanaPrincipal(QMainWindow):
         self.statusBar().showMessage(titulo, 10000)
         QMessageBox.critical(self, titulo, mensaje)
 
-    def _lanzar_preview(self, interactivo: bool) -> None:
-        """Construye la ee.Image de la receta actual y refresca el tile de preview en el mapa.
-        `interactivo=True` (botón manual) pide el Cloud project si falta; el auto-refresh
-        debounced (`interactivo=False`) se salta en silencio si todavía no hay project
-        configurado, para no interrumpir al usuario mientras completa el formulario.
+    def _lanzar_preview(self) -> None:
+        """Pide UNA imagen de la receta actual y la pinta en el mapa. Solo lo dispara el usuario
+        (botón "Actualizar vista previa" o Ejecutar con salida "Preview en mapa"): nada se calcula
+        solo. Con la vista previa desactivada no hace ninguna llamada a Earth Engine.
 
-        Si ya hay un refresh en vuelo, el pedido se marca pendiente y se reencola al terminar (B1). El pipeline corre en
-        `WorkerPreview` (QThreadPool + señales, mismo patrón robusto que la descarga):
-        `finalizado` se emite SIEMPRE (éxito o error), así el botón nunca queda colgado
-        en "Generando…". Todo el pipeline GEE (auth + imagen + stretch + getMapId) va en
-        ese único hilo — partirlo entre dos hilos cuelga getMapId (visto en vivo)."""
+        El pipeline corre en `WorkerPreview` (QThreadPool + señales, mismo patrón robusto que la
+        descarga): `finalizado` se emite SIEMPRE (éxito o error), así el botón nunca queda colgado
+        en "Generando…". Todo el pipeline GEE va en ese único hilo."""
+        if not self.chk_preview.isChecked():
+            self._sincronizar_preview_activo()
+            return
         if self._preview_en_curso:
-            self._preview_pendiente = True   # B1: se reencola al terminar el que está en vuelo
-            self._pendiente_interactivo = self._pendiente_interactivo or interactivo
             return
         receta = self.form.receta_actual()
         if receta is None:
-            if interactivo:
-                QMessageBox.warning(self, "Receta incompleta",
-                                    self.form.ultimo_error()
-                                    or "Completá índice, sensor y zona antes de refrescar el preview.")
+            QMessageBox.warning(self, "Receta incompleta",
+                                self.form.ultimo_error()
+                                or "Completá índice, sensor y zona antes de actualizar la vista previa.")
             return
-        if not config.hay_project_configurado():
-            if not interactivo or not self._pedir_project():
-                return
+        if not config.hay_project_configurado() and not self._pedir_project():
+            return
 
         paleta = PALETAS[self.combo_paleta.currentData()]
         vis_params = None
@@ -965,15 +1033,15 @@ class VentanaPrincipal(QMainWindow):
                           "palette": paleta}
         self._preview_en_curso = True
         self._preview_resuelto = False
-        self._preview_interactivo = interactivo
+        self._preview_descartar = False
         self._banda_en_vuelo = self._banda_preview()   # la leyenda titula la banda calculada
         self.btn_preview.setEnabled(False)
-        self.btn_preview.setText("Generando preview…")
-        self.lbl_preview.setText("Generando preview… (calculando en GEE, puede tardar unos segundos)")
+        self.btn_preview.setText("Generando…")
+        self.lbl_preview.setText("Generando vista previa… (calculando en GEE, puede tardar unos segundos)")
         tema.marcar(self.lbl_preview, "estado", "trabajando")
-        self.statusBar().showMessage("Generando preview en Earth Engine…")
+        self.statusBar().showMessage("Generando vista previa en Earth Engine…")
         worker = WorkerPreview(receta, vis_params=vis_params, paleta=paleta,
-                               banda=self._banda_preview(), interactivo=interactivo)
+                               banda=self._banda_preview())
         worker.senales.terminado.connect(self._on_preview_ok)
         worker.senales.error.connect(self._on_preview_error)
         worker.senales.finalizado.connect(self._on_preview_fin)
@@ -981,7 +1049,7 @@ class VentanaPrincipal(QMainWindow):
 
     def _lanzar_conteo(self) -> None:
         """Cuenta escenas (total y con < X % nubes) de la receta actual. Se salta en silencio
-        sin receta o sin Cloud project (igual que el preview no interactivo). Los errores van
+        sin receta o sin Cloud project. Los errores van
         a `lbl_conteo`, nunca a un diálogo."""
         receta = self.form.receta_actual()
         if (receta is None or not config.hay_project_configurado()
@@ -1021,11 +1089,11 @@ class VentanaPrincipal(QMainWindow):
         self.form.lbl_conteo.setText(f"conteo no disponible: {mensaje}")
 
     def _on_preview_ok(self, resultado) -> None:
-        """`resultado`: PreviewResultado. Pinta tiles + leyenda y vuelca min/max a los
-        spinbox sin disparar otro preview. Si hay un pedido más nuevo encolado (B1) el
-        resultado es de la receta vieja: se descarta y lo pinta el refresco reencolado."""
+        """`resultado`: PreviewResultado. Pinta la imagen + leyenda, vuelca min/max a los
+        spinbox (sin marcar la vista previa como desactualizada) y muestra el costo medido.
+        Si el resultado es de otro proyecto o de la vista previa ya desactivada, se descarta."""
         self._preview_resuelto = True
-        if self._preview_pendiente:
+        if self._preview_descartar:
             return
         self._ultimo_resultado = resultado
         if getattr(resultado, "nota", ""):
@@ -1039,39 +1107,35 @@ class VentanaPrincipal(QMainWindow):
             nota, aviso = "rango fijo: no se pudo ajustar a la zona", True
         leyenda = {**vis_para_leyenda(resultado.vis), "titulo": self._banda_en_vuelo or "",
                    "nota": nota, "nota_aviso": aviso}
-        self._mapa.cargar_preview(resultado.url, leyenda)
+        self._mapa.cargar_preview(resultado.png, resultado.bounds, leyenda)
         for sp, clave in ((self.spin_min, "min"), (self.spin_max, "max")):
             sp.blockSignals(True)
             sp.setValue(float(resultado.vis[clave]))
             sp.blockSignals(False)
+        self._preview_desactualizada = False
+        eecu = getattr(resultado, "eecu_s", None)
+        self.lbl_costo.setText(f"Última actualización: ~{eecu:.2f} s de cómputo" if eecu is not None else "")
         if self.form.producto_actual() is Producto.SERIE_TEMPORAL:
             # el mapa no es la serie: sin esta aclaración parece que la serie "no hizo nada"
-            self.lbl_preview.setText("Preview cargado ✓ — el mapa muestra una sola imagen de todo el "
+            self.lbl_preview.setText("Vista previa actualizada ✓ — el mapa muestra una sola imagen de todo el "
                                      "rango. La serie (un valor por período) se calcula con el botón verde.")
         else:
-            self.lbl_preview.setText("Preview cargado ✓ — el índice se pintó sobre el mapa.")
+            self.lbl_preview.setText("Vista previa actualizada ✓ — el índice se pintó sobre el mapa.")
         self.lbl_preview.setToolTip("")
         tema.marcar(self.lbl_preview, "estado", "ok")
-        self.statusBar().showMessage("Preview cargado.")
+        self.statusBar().showMessage("Vista previa actualizada.")
 
     def _on_preview_error(self, tipo: str, mensaje: str) -> None:
-        """Lanzamiento del botón: diálogo. Auto-preview (debounce): sin modal, que no
-        interrumpa mientras se completa el formulario; motivo en el label (completo en el
-        tooltip) y en la barra de estado."""
+        """Fallo del botón: diálogo con el detalle, resumen en el label y en la barra de estado."""
         self._preview_resuelto = True
-        titulo = _titulo_error("Error al generar el preview", tipo)
-        tema.marcar(self.lbl_preview, "estado", "error")
-        if self._preview_interactivo:
-            self.lbl_preview.setText(f"{titulo} — ver detalle.")
-            self.lbl_preview.setToolTip("")
-            self.statusBar().showMessage(titulo, 10000)
-            QMessageBox.critical(self, titulo, mensaje)
+        if self._preview_descartar:
             return
-        primera = mensaje.strip().splitlines()[0] if mensaje.strip() else ""
-        corto = primera if len(primera) <= 160 else primera[:157] + "…"
-        self.lbl_preview.setText(f"Preview no generado — {corto}" if corto else f"Preview no generado ({titulo}).")
-        self.lbl_preview.setToolTip(mensaje)
-        self.statusBar().showMessage(f"Preview no generado: {corto or titulo}", 10000)
+        titulo = _titulo_error("Error al generar la vista previa", tipo)
+        tema.marcar(self.lbl_preview, "estado", "error")
+        self.lbl_preview.setText(f"{titulo} — ver detalle.")
+        self.lbl_preview.setToolTip("")
+        self.statusBar().showMessage(titulo, 10000)
+        QMessageBox.critical(self, titulo, mensaje)
 
     def _on_opacidad(self, valor: int) -> None:
         self.lbl_opacidad.setText(f"Opacidad {valor} %")
@@ -1079,19 +1143,9 @@ class VentanaPrincipal(QMainWindow):
 
     def _on_preview_fin(self) -> None:
         self._preview_en_curso = False
-        self.btn_preview.setEnabled(True)
-        self.btn_preview.setText("Refrescar preview")
-        if not self._preview_resuelto:   # disparo automático sin sesión GEE (B2): sin OAuth
-            self.lbl_preview.setText("Preview no generado: sin sesión GEE (usá «Refrescar preview»).")
-            tema.marcar(self.lbl_preview, "estado", "ok")
-            self.statusBar().showMessage("Preview no generado: sin sesión GEE.", 10000)
-        if self._preview_pendiente:
-            interactivo, self._pendiente_interactivo = self._pendiente_interactivo, False
-            self._preview_pendiente = False
-            if interactivo:
-                self._lanzar_preview(interactivo=True)
-            else:
-                self._debounce_preview.start()
+        self._preview_descartar = False
+        self.btn_preview.setText(_TEXTO_BTN_PREVIEW)
+        self._sincronizar_preview_activo()
 
     def closeEvent(self, event) -> None:
         # Solo corta el polling local: los tasks siguen en GEE y se retoman al reabrir.

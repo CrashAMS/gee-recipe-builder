@@ -84,3 +84,23 @@ def hay_project_configurado() -> bool:
     """Para que la UI (F3a) decida si mostrar el onboarding de project ANTES
     de llamar a `auth.asegurar_sesion` (que si no hay project, levanta `ErrorAuthGEE`)."""
     return leer_project() is not None
+
+
+def _leer_datos() -> dict:
+    try:
+        datos = json.loads(_ruta_config().read_text(encoding="utf-8"))
+        return datos if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def leer_preview_activo() -> bool:
+    """¿La vista previa del mapa está habilitada? Default True; solo un `false` explícito la apaga."""
+    return _leer_datos().get("preview_activo") is not False
+
+
+def guardar_preview_activo(activo: bool) -> None:
+    """Persiste la preferencia (JSON atómico, conserva las demás claves del config)."""
+    datos = _leer_datos()
+    datos["preview_activo"] = bool(activo)
+    escribir_json_atomico(_ruta_config(), datos)

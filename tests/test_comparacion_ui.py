@@ -27,7 +27,6 @@ def ventana(qtbot, mapa_stub, monkeypatch, tmp_path):
     qtbot.addWidget(v)
     solo(v.form, "NBR")
     _bbox(v.form)
-    v._debounce_preview.stop()
     v._debounce_conteo.timeout.disconnect()
     return v
 
@@ -202,10 +201,10 @@ def test_worker_preview_acepta_bandas_de_comparacion(ventana, monkeypatch):
     monkeypatch.setattr(workers.auth, "asegurar_sesion", lambda pid=None: "p")
     monkeypatch.setattr(workers, "solicitud_desde_receta", lambda r: object())
     monkeypatch.setattr(ejecutor, "construir_imagen", lambda sol: _Img())
-    monkeypatch.setattr(preview, "url_tiles_para",
-                        lambda img, vis, auto_stretch=True, simetrico=False:
+    monkeypatch.setattr(preview, "imagen_png_para",
+                        lambda img, aoi, vis, auto_stretch=True, simetrico=False, escala=None:
                         visto.update(vis=vis, sim=simetrico, stretch=auto_stretch)
-                        or preview.PreviewResultado("u", vis, auto_stretch))
+                        or preview.PreviewResultado(b"", (0, 0, 0, 0), vis, auto_stretch))
     errores, ok = [], []
     w = workers.WorkerPreview(receta, banda="dNBR", paleta=preview.PALETAS["diferencia (quemado)"])
     w.senales.error.connect(lambda *a: errores.append(a))
