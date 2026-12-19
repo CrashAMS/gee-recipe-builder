@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
+from app import actualizaciones
 from app.dominio import catalogo, serie_csv, tabla_poligonos
 from app.dominio.errores import DominioError, FiltroNubesNoDisponible
 from app.dominio.periodos import periodos
@@ -218,6 +219,25 @@ class WorkerValidarProject(QRunnable):
         except Exception:  # noqa: BLE001 — cualquier fallo = no se pudo usar
             ok = False
         self.senales.validado.emit(self.project_id, bool(ok))
+
+
+class SenalesVersion(QObject):
+    hay_nueva = Signal(str)   # versión más nueva publicada (sin la 'v')
+
+
+class WorkerVersionNueva(QRunnable):
+    """Consulta el último release fuera del hilo de la UI. Solo emite si hay uno más nuevo;
+    sin red o ante cualquier fallo termina en silencio."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.senales = SenalesVersion()
+
+    @Slot()
+    def run(self) -> None:
+        version = actualizaciones.buscar_version_nueva()
+        if version:
+            self.senales.hay_nueva.emit(version)
 
 
 class SenalesConteo(SenalesWorker):

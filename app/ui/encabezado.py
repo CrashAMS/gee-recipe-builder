@@ -9,8 +9,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget,
+)
 
+from app import actualizaciones
 from app.gee import auth, config, uso
 from app.ui import tema
 
@@ -71,6 +74,14 @@ class Encabezado(QWidget):
         fila.addLayout(textos)
         fila.addStretch()
 
+        # Aviso de versión nueva: oculto hasta que la ventana confirme que hay un release más nuevo.
+        self.btn_version = QPushButton()
+        self.btn_version.setObjectName("avisoVersion")
+        self.btn_version.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_version.setVisible(False)
+        self.btn_version.clicked.connect(self._abrir_descarga)
+        fila.addWidget(self.btn_version, alignment=Qt.AlignmentFlag.AlignVCenter)
+
         self.act_configurar = QAction("Configurar proyecto…", self)
         self.act_desvincular = QAction("Desvincular proyecto", self)
         self.act_cerrar_sesion = QAction("Cerrar sesión de Google en esta PC…", self)
@@ -124,6 +135,17 @@ class Encabezado(QWidget):
             hay_cred = False
         self.act_cerrar_sesion.setVisible(hay_cred)
         self.proyecto_actualizado.emit()
+
+    def mostrar_version_nueva(self, version: str) -> None:
+        """Muestra el botón que lleva a la descarga del release más nuevo."""
+        self.btn_version.setText(f"Hay una versión nueva ({version})  ·  Descargar")
+        self.btn_version.setToolTip(
+            f"Estás usando la {actualizaciones.__version__}. Click para abrir la página de descarga.\n"
+            "No se instala sola: bajás el zip nuevo y reemplazás la carpeta.")
+        self.btn_version.setVisible(True)
+
+    def _abrir_descarga(self) -> None:
+        QDesktopServices.openUrl(QUrl(actualizaciones.URL_DESCARGA))
 
     def _abrir_uso_cloud(self) -> None:
         project = config.leer_project()

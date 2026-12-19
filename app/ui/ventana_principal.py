@@ -36,7 +36,7 @@ from app.ui.panel_formulario import PanelFormulario
 from app.ui.visor_script import VisorScript
 from app.ui.workers import (
     WorkerConstruirImagenExport, WorkerConteo, WorkerDescarga, WorkerPreview, WorkerSerieTemporal,
-    WorkerTabla, WorkerValidarProject,
+    WorkerTabla, WorkerValidarProject, WorkerVersionNueva,
 )
 
 # Debounce del conteo de escenas al cambiar la receta (el preview ya no se auto-refresca: es manual).
@@ -368,6 +368,13 @@ class VentanaPrincipal(QMainWindow):
         if not self.btn_ejecutar.isEnabled():
             return
         self.btn_ejecutar.setText(self._texto_ejecutar())
+
+    def buscar_version_nueva(self) -> None:
+        """Consulta en segundo plano si hay un release más nuevo y, si lo hay, lo avisa en el
+        encabezado. La llama `main()` al arrancar (no el constructor: los tests no tocan la red)."""
+        worker = WorkerVersionNueva()
+        worker.senales.hay_nueva.connect(self.encabezado.mostrar_version_nueva)
+        self.pool.start(worker)
 
     def _sincronizar_aviso_cuenta(self) -> None:
         """Sin project configurado el visor aclara que el script se arma y copia igual."""
@@ -1221,4 +1228,5 @@ def main() -> None:
         QMessageBox.critical(None, "Falta QtWebEngine", str(e))
         sys.exit(1)
     ventana.show()
+    QTimer.singleShot(1500, ventana.buscar_version_nueva)   # después de pintar la ventana
     sys.exit(app.exec())
