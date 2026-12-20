@@ -169,7 +169,12 @@ Notas:
   PyInstaller: el ejecutable necesita la carpeta `_internal\` que está al lado.
   Es a propósito: el mapa interactivo corre sobre QtWebEngine, y un build de un
   solo archivo volvería a extraer ~500 MB de Chromium en cada arranque.
-- **Tamaño:** ~800 MB descomprimido (~300 MB en zip), casi todo Qt/Chromium.
+- **Tamaño:** ~750 MB descomprimido en ~1.340 archivos, casi todo Qt/Chromium. El
+  spec poda lo que los hooks meten y la app nunca lee (módulos QML, traducciones
+  de Qt, copias offline de las APIs de Google): menos archivos que el antivirus
+  escanea en la primera apertura.
+- **Pantalla de carga:** el `.exe` muestra un splash apenas se abre y lo cierra
+  cuando aparece la ventana. La imagen sale de `packaging/generar_splash.py`.
 - **La autenticación de Earth Engine no cambia.** El build no incluye
   credenciales; el primer arranque hace el flujo OAuth en el navegador y guarda
   el resultado en tu perfil de usuario, igual que con `python -m app`.

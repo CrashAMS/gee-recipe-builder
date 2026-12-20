@@ -1217,6 +1217,19 @@ class VentanaPrincipal(QMainWindow):
         super().closeEvent(event)
 
 
+def _cerrar_splash() -> None:
+    """Cierra la pantalla de carga del .exe (packaging/gee-recipe-builder.spec). `pyi_splash`
+    solo existe dentro del binario congelado: corriendo desde el código fuente no hay nada que cerrar."""
+    try:
+        import pyi_splash
+    except ImportError:
+        return
+    try:
+        pyi_splash.close()
+    except Exception:  # noqa: BLE001 — un splash que no cierra no debe tumbar la app
+        pass
+
+
 def main() -> None:
     app = QApplication(sys.argv)
     tema.aplicar_tema(app)
@@ -1225,8 +1238,10 @@ def main() -> None:
     except QtWebEngineNoDisponible as e:
         # Sin QtWebEngine no hay mapa: mensaje accionable en vez de un traceback crudo.
         print(e, file=sys.stderr)
+        _cerrar_splash()
         QMessageBox.critical(None, "Falta QtWebEngine", str(e))
         sys.exit(1)
     ventana.show()
+    _cerrar_splash()
     QTimer.singleShot(1500, ventana.buscar_version_nueva)   # después de pintar la ventana
     sys.exit(app.exec())

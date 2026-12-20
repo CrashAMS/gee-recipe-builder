@@ -74,10 +74,53 @@ a = Analysis(
     optimize=0,
 )
 
+# --- Poda: archivos que los hooks meten y la app nunca lee -----------------
+# Cada uno verificado; el antivirus escanea cada archivo en la primera apertura,
+# así que sobran ~3.250 de ~4.580. NO sacar:
+#   - las DLLs Qt6Quick*/Qt6Qml* de la raíz de PySide6: QtWebEngine las carga.
+#   - PySide6/translations/qtwebengine_locales/: Chromium lee su .pak de idioma.
+#   - tzdata: app/gee/uso.py lo usa vía zoneinfo.
+_PODAR = (
+    # Módulos QML: la UI es de widgets; ningún import QML se resuelve contra esta
+    # carpeta (verificado listando las DLLs cargadas con el mapa abierto).
+    "PySide6/qml/",
+    # Copias offline de las APIs de Google: ee construye su cliente con
+    # static_discovery=False (lo baja de la red) y earthengine ni está entre ellas.
+    "googleapiclient/discovery_cache/documents/",
+)
+
+
+def _se_poda(destino: str) -> bool:
+    d = destino.replace("\\", "/")
+    if d.startswith(_PODAR):
+        return True
+    # Traducciones de Qt (.qm): solo se cargan instalando un QTranslator y la app
+    # no instala ninguno (la UI está escrita en castellano).
+    return d.startswith("PySide6/translations/") and d.endswith(".qm")
+
+
+_antes = len(a.binaries) + len(a.datas)
+a.binaries = [e for e in a.binaries if not _se_poda(e[0])]
+a.datas = [e for e in a.datas if not _se_poda(e[0])]
+print(f"[poda] {_antes - len(a.binaries) - len(a.datas)} archivos fuera del bundle")
+
 pyz = PYZ(a.pure)
+
+# Pantalla de carga: la pinta el bootloader al instante, antes de cargar Python/Qt, y
+# la cierra app/ui/ventana_principal.py cuando la ventana ya está a la vista. Sirve
+# sobre todo en la primera apertura, cuando el antivirus escanea los miles de DLLs
+# del bundle y sin feedback parece que la app no abrió. Imagen: packaging/generar_splash.py.
+splash = Splash(
+    str(RAIZ / "packaging" / "splash.png"),
+    binaries=a.binaries,
+    datas=a.datas,
+    text_pos=None,
+    always_on_top=False,
+)
 
 exe = EXE(
     pyz,
+    splash,
     a.scripts,
     [],
     exclude_binaries=True,
@@ -97,6 +140,7 @@ exe = EXE(
 
 coll = COLLECT(
     exe,
+    splash.binaries,
     a.binaries,
     a.datas,
     strip=False,

@@ -108,6 +108,12 @@ def main() -> None:
     _silenciar_stdio_si_falta()
 
     if "--smoke" in sys.argv:
+        try:  # el smoke no abre ventana: el splash solo estorbaría
+            import pyi_splash
+
+            pyi_splash.close()
+        except Exception:  # noqa: BLE001 — fuera del .exe no hay splash
+            pass
         sys.exit(_correr_smoke())
 
     from app.ui.ventana_principal import main as arrancar_ui
