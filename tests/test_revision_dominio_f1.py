@@ -140,9 +140,9 @@ def test_savi_por_defecto_0_5_y_evi_1():
 def test_savi_y_evi_se_calculan_con_su_propio_L():
     js, py = _ambos(_r(indices=("SAVI", "EVI"), parametros={"L": 1.0, "g": 2.5}))
     # receta vieja: el "L" suelto (1.0) vale para SAVI; sin él, SAVI usa 0,5 (ver el test siguiente)
-    assert "spectralIndices(['EVI'], L=1.0, g=2.5)" in py and "spectralIndices(['SAVI'], L=1.0)" in py
+    assert "spectralIndices(['EVI'], L=1.0, G=2.5)" in py and "spectralIndices(['SAVI'], L=1.0)" in py
     js, py = _ambos(_r(indices=("SAVI", "EVI"), parametros={"g": 2.5, "SAVI.L": 0.5}))
-    assert "spectralIndices(['EVI'], g=2.5)" in py and "spectralIndices(['SAVI'], L=0.5)" in py
+    assert "spectralIndices(['EVI'], G=2.5)" in py and "spectralIndices(['SAVI'], L=0.5)" in py
     assert "['SAVI'], {'N': img.select('B8'), 'R': img.select('B4'), 'L': 0.5}" in js
     assert "['EVI'], {" in js and "'g': 2.5" in js
 
@@ -187,7 +187,24 @@ def test_ejecutor_reparte_los_indices_como_los_scripts():
         fecha_fin="2023-02-01", indices=["NDVI", "SAVI", "kNDVI", "EVI"], mascara_nubes=False,
         reduccion="median", scale=10, params_indice={"g": 2.5})
     ejecutor._calcular_indices(sol, c)
-    assert c.log == [(("NDVI", "EVI"), {"g": 2.5}), (("SAVI",), {"L": 0.5}), "map"]
+    assert c.log == [(("NDVI", "EVI"), {"G": 2.5}), (("SAVI",), {"L": 0.5}), "map"]
+
+
+def test_parametros_con_los_nombres_que_acepta_eemont():
+    """Contra la firma REAL de eemont: un doble con **kw acepta cualquier nombre y tapa el error."""
+    import inspect
+
+    import ee
+    import eemont  # noqa: F401  (agrega spectralIndices a ee.ImageCollection)
+    from app.dominio.catalogo.propios import kwargs_eemont
+    acepta = set(inspect.signature(ee.ImageCollection.spectralIndices).parameters)
+    # eemont no tiene argumento para estas dos (NIRvP y RWI)
+    sin_soporte = {"PAR", "n"}
+    nombres = {p.nombre.rsplit(".", 1)[-1] for i in catalogo.cargar_catalogo().values()
+               for p in i.parametros_ajustables} - sin_soporte
+    assert {"g", "sla", "slb"} <= nombres
+    assert set(kwargs_eemont(dict.fromkeys(nombres, 1.0))) <= acepta
+    assert kwargs_eemont({"g": 2.5, "sla": 1.0, "slb": 0.0}) == {"G": 2.5, "slope": 1.0, "intercept": 0.0}
 
 
 # --- D2: orientación ---

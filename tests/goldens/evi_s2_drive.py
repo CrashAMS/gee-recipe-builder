@@ -27,7 +27,7 @@ def mascara_calidad(img):
 col = col.map(mascara_calidad)
 col = col.scaleAndOffset()
 # Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
-col = col.spectralIndices(['EVI'], L=1.0, g=2.5)
+col = col.spectralIndices(['EVI'], L=1.0, G=2.5)
 # Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 img = col.median().clip(aoi)
 # Salida: exportación a Google Drive; el avance se ve en https://code.earthengine.google.com (Tasks).

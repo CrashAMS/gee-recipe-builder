@@ -158,7 +158,7 @@ def test_multi_select_lista_en_orden_y_description_compuesta():
     js, py = dialecto_js.compilar(r), dialecto_python.compilar(r)
     assert "img.select(['NDVI', 'EVI', 'NDWI'])" in js and "description: 'NDVI-EVI-NDWI'" in js
     assert "img.select(['NDVI', 'EVI', 'NDWI'])" in py and "description='NDVI-EVI-NDWI'" in py
-    assert "spectralIndices(['NDVI', 'EVI', 'NDWI'], g=2.6)" in py
+    assert "spectralIndices(['NDVI', 'EVI', 'NDWI'], G=2.6)" in py
 
 
 def test_multi_preview_muestra_solo_el_primer_indice():

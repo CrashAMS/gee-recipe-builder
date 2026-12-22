@@ -32,6 +32,17 @@ def clave(indice: str, nombre: str) -> str:
     return f"{indice}{SEP}{nombre}"
 
 
+# Constante del catálogo ASI -> argumento de `spectralIndices` de eemont, donde se llaman distinto
+# (en eemont `G` es la ganancia; el resto de las constantes usa el mismo nombre). El módulo JS
+# `spectral` sí usa los nombres del catálogo.
+_NOMBRE_EEMONT = {"g": "G", "sla": "slope", "slb": "intercept"}
+
+
+def kwargs_eemont(parametros) -> dict[str, float]:
+    """Parámetros de una receta con los nombres que espera eemont."""
+    return {_NOMBRE_EEMONT.get(k, k): v for k, v in dict(parametros).items()}
+
+
 def rotulo_parametro(nombre: str) -> str:
     """'SAVI.L' -> 'L' (lo que se muestra en el formulario)."""
     return nombre.rsplit(SEP, 1)[-1]
