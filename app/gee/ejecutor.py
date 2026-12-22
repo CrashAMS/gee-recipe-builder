@@ -1,5 +1,6 @@
 """EjecutorGEE síncrono: pipeline eemont → descarga .tif — F2."""
 import math
+import os
 from dataclasses import dataclass, field, replace
 
 import ee
@@ -15,8 +16,13 @@ from app.dominio.catalogo.sensores import PERFILES
 from app.dominio.periodos import periodos
 from app.dominio.receta import bandas_comparacion
 from app.dominio.salida_imagenes import bandas_serie, etiqueta_periodo
+from .apilar_tif import ApilarNoPosible, apilar_tifs
 from .descarga import descargar_imagen
 from .errores import ColeccionVacia, DescargaExcedeLimite, ErrorEjecucionGEE
+
+# Serie: reduceRegion en tiles más chicos. La mediana de un año con la máscara de nubes de S2
+# (join + sombras proyectadas con reproject) revienta "User memory limit exceeded" con tileScale 1.
+TILE_SCALE_SERIE = 4
 
 _REDUCTORES = {
     "median": lambda c: c.median(),
@@ -209,19 +215,63 @@ def _comparar(antes: "ee.Image", despues: "ee.Image", indices: list[str]) -> "ee
 def construir_imagen_serie(sol: SolicitudEjecucion) -> ee.Image:
     """Serie con imágenes: la composición de la receta de cada período, una banda por índice x período
     (`bandas_serie`, mismo orden). Un período sin escenas da bandas enmascaradas (no rompe)."""
-    col = construir_coleccion(sol)
-    n_ind = len(sol.indices)
-    vacia = ee.Image.constant([0] * n_ind).rename(list(sol.indices)).selfMask()
     por_indice: dict[str, list] = {i: [] for i in sol.indices}
+    for etiqueta, comp in _composiciones_serie(sol):
+        for i in sol.indices:
+            por_indice[i].append(comp.select(i).rename(f"{i}_{etiqueta}"))
+    return ee.Image.cat([b for i in sol.indices for b in por_indice[i]]).clip(sol.aoi)
+
+
+def _composiciones_serie(sol: SolicitudEjecucion) -> list[tuple[str, "ee.Image"]]:
+    """(etiqueta, composición) de cada período, con una banda por índice (nombre del índice)."""
+    col = construir_coleccion(sol)
+    vacia = ee.Image.constant([0] * len(sol.indices)).rename(list(sol.indices)).selfMask()
+    salida = []
     for ini, fin in periodos(sol.fecha_inicio, sol.fecha_fin, sol.periodo):
         sub = col.filterDate(ini, fin)
         comp = ee.Image(ee.Algorithms.If(
             sub.size().gt(0), _REDUCTORES[sol.reduccion](sub).select(list(sol.indices)), vacia)).toFloat()
         # toFloat: la banda vacía es entera y GEE no junta tipos distintos en un mismo GeoTIFF
-        etiqueta = etiqueta_periodo(ini, sol.periodo)
-        for i in sol.indices:
-            por_indice[i].append(comp.select(i).rename(f"{i}_{etiqueta}"))
-    return ee.Image.cat([b for i in sol.indices for b in por_indice[i]]).clip(sol.aoi)
+        salida.append((etiqueta_periodo(ini, sol.periodo), comp))
+    return salida
+
+
+def _descargar_serie_por_periodo(sol: SolicitudEjecucion, ruta_destino: str) -> str:
+    """Imágenes de la serie a disco con UNA descarga por período. Pedir las N composiciones en un solo
+    `getDownloadURL` obliga a GEE a calcular todas en la misma consulta y revienta con "User memory
+    limit exceeded" (10 medianas anuales de S2 con máscara de nubes); por período cada una entra sola.
+    separados → `<base>_<INDICE>_<etiqueta>.tif` en la carpeta `<base>/` (devuelve la carpeta); stack →
+    se bajan `<base>/<base>_<etiqueta>.tif` y se unen en `ruta_destino`, un solo .tif con las bandas en el
+    orden de `bandas_serie` (NDVI_2017…, EVI_2017…), y se borran los parciales. Si no se pueden unir,
+    quedan los parciales en la carpeta (y se devuelve la carpeta)."""
+    carpeta = os.path.splitext(ruta_destino)[0]
+    base = os.path.basename(carpeta)
+    os.makedirs(carpeta, exist_ok=True)
+    parciales, etiquetas = [], []
+    for etiqueta, comp in _composiciones_serie(sol):
+        bandas = [f"{i}_{etiqueta}" for i in sol.indices]
+        imagen = comp.rename(bandas).clip(sol.aoi)
+        if sol.archivos == "separados":
+            descargar_imagen(imagen, sol.aoi, sol.scale, sol.crs, ruta_destino,
+                             archivos="separados", bandas=bandas)
+        else:
+            ruta = os.path.join(carpeta, f"{base}_{etiqueta}.tif")
+            descargar_imagen(imagen, sol.aoi, sol.scale, sol.crs, ruta)
+            parciales.append(ruta)
+            etiquetas.append(etiqueta)
+    if sol.archivos == "separados":
+        return carpeta
+    orden = [(p, k) for k in range(len(sol.indices)) for p in range(len(parciales))]
+    nombres = [f"{sol.indices[k]}_{etiquetas[p]}" for p, k in orden]
+    try:
+        apilar_tifs(parciales, ruta_destino, nombres, orden)
+    except ApilarNoPosible:
+        return carpeta
+    for ruta in parciales:
+        os.remove(ruta)
+    if not os.listdir(carpeta):
+        os.rmdir(carpeta)
+    return ruta_destino
 
 
 def construir_imagen(sol: SolicitudEjecucion) -> ee.Image:
@@ -303,7 +353,7 @@ def serie_periodo(col: "ee.ImageCollection", sol: SolicitudEjecucion, ini: str,
     sub = col.filterDate(ini, fin)
     n = sub.size()
     comp = _REDUCTORES[sol.reduccion](sub).select(list(sol.indices))
-    kw = dict(geometry=sol.aoi, scale=sol.scale, maxPixels=1e9)
+    kw = dict(geometry=sol.aoi, scale=sol.scale, maxPixels=1e9, tileScale=TILE_SCALE_SERIE)
     medias = comp.reduceRegion(reducer=ee.Reducer.mean(), **kw)
     validos = comp.select(sol.indices[0]).reduceRegion(reducer=ee.Reducer.count(), **kw)
     total = ee.Image.constant(1).clip(sol.aoi).reduceRegion(reducer=ee.Reducer.count(), **kw)
@@ -362,8 +412,14 @@ def verificar_banda_presente(imagen: ee.Image, bandas_esperadas: list[str]) -> N
 def ejecutar_a_disco(sol: SolicitudEjecucion, ruta_destino: str) -> str:
     """Corre la receta y baja el .tif (o, con `archivos="separados"`, una carpeta con un .tif por
     banda). Pre-chequea tamaño (F1) y banda presente."""
-    imagen = construir_imagen(sol)
-    verificar_banda_presente(imagen, sol.bandas_salida)  # [decisión #6]
+    serie = sol.imagenes_serie and not _elev.es_elevacion(sol.fuente)
+    if serie:
+        _validar_reduccion(sol)
+        n_bandas = len(sol.indices)          # cada descarga es un período
+    else:
+        imagen = construir_imagen(sol)
+        verificar_banda_presente(imagen, sol.bandas_salida)  # [decisión #6]
+        n_bandas = len(sol.bandas_salida)
 
     # Pre-chequeo proactivo de tamaño [decisión #4 / HALLAZGO-1.4].
     # estimador.estimar_tamano_descarga es dominio puro (F1) y NO acepta ee.Geometry:
@@ -373,7 +429,7 @@ def ejecutar_a_disco(sol: SolicitudEjecucion, ruta_destino: str) -> str:
     lats = [p[1] for p in coords]
     bbox_lonlat = (min(lons), min(lats), max(lons), max(lats))
     est = estimador.estimar_tamano_descarga(
-        bbox_lonlat=bbox_lonlat, escala_m=sol.scale, n_bandas=len(sol.bandas_salida), dtype="float32"
+        bbox_lonlat=bbox_lonlat, escala_m=sol.scale, n_bandas=n_bandas, dtype="float32"
     )
     if est.excede:
         raise DescargaExcedeLimite(
@@ -383,5 +439,7 @@ def ejecutar_a_disco(sol: SolicitudEjecucion, ruta_destino: str) -> str:
             "Usá el export a Google Drive (Salida: Drive / Cloud) o subí `scale` / achicá la zona de estudio."
         )
 
+    if serie:
+        return _descargar_serie_por_periodo(sol, ruta_destino)
     return descargar_imagen(imagen, sol.aoi, sol.scale, sol.crs, ruta_destino,
                             archivos=sol.archivos, bandas=sol.bandas_salida)

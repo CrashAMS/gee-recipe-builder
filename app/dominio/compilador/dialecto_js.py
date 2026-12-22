@@ -387,11 +387,11 @@ def _serie(s: Serie, plan: PlanCompilacion) -> list[str]:
         f"  var comp = sub.{reductor(s.reductor)}.select({bandas});",
         f"  // {_c.COMENTARIO_COBERTURA}",
         "  var datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({",
-        f"    medias: comp.reduceRegion({{reducer: ee.Reducer.mean(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9}}),",
+        f"    medias: comp.reduceRegion({{reducer: ee.Reducer.mean(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9, tileScale: 4}}),",
         f"    validos: comp.select({js_str(s.indices[0])}).reduceRegion("
-        f"{{reducer: ee.Reducer.count(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9}}),",
+        f"{{reducer: ee.Reducer.count(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9, tileScale: 4}}),",
         f"    total: ee.Image.constant(1).clip(aoi).reduceRegion("
-        f"{{reducer: ee.Reducer.count(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9}})",
+        f"{{reducer: ee.Reducer.count(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9, tileScale: 4}})",
         "  }), {}));",
         "  var medias = ee.Dictionary(datos.get('medias', {}));",
         f"  var validos = ee.Number(ee.Dictionary(datos.get('validos', {{}})).get({js_str(s.indices[0])}, 0));",

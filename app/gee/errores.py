@@ -33,8 +33,18 @@ _PATRON_DESCARGA = re.compile(
 )
 
 
+_PATRON_MEMORIA = re.compile(r"user memory limit exceeded", re.I)
+
+
 def clasificar_error(exc: Exception) -> ErrorEjecucionGEE:
     msg = str(exc)
+    if _PATRON_MEMORIA.search(msg):
+        return ComputoDemasiadoGrande(
+            "Earth Engine se quedó sin memoria para calcular esto de una sola vez (cada pedido directo "
+            "tiene un tope fijo). Probá con períodos más cortos, una zona más chica o una escala mayor, "
+            "o elegí la salida a Google Drive, que corre como tarea de fondo con más margen. "
+            f"Detalle GEE: {msg}"
+        )
     if _PATRON_COMPUTO.search(msg):
         return ComputoDemasiadoGrande(
             "El cómputo de la imagen es demasiado grande para GEE. "
