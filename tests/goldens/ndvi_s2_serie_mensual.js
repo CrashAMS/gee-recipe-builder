@@ -56,9 +56,9 @@ var serie = ee.FeatureCollection(periodos.map(function(p){
   var comp = sub.median().select(['NDVI']);
   // pct_zona_con_dato = píxeles con dato tras la máscara / píxeles de la zona. Con poco porcentaje la media sale de una parte chica de la zona: no la compares con los períodos despejados.
   var datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({
-    medias: comp.reduceRegion({reducer: ee.Reducer.mean(), geometry: aoi, scale: 10, maxPixels: 1e9}),
-    validos: comp.select('NDVI').reduceRegion({reducer: ee.Reducer.count(), geometry: aoi, scale: 10, maxPixels: 1e9}),
-    total: ee.Image.constant(1).clip(aoi).reduceRegion({reducer: ee.Reducer.count(), geometry: aoi, scale: 10, maxPixels: 1e9})
+    medias: comp.reduceRegion({reducer: ee.Reducer.mean(), geometry: aoi, scale: 10, maxPixels: 1e9, tileScale: 4}),
+    validos: comp.select('NDVI').reduceRegion({reducer: ee.Reducer.count(), geometry: aoi, scale: 10, maxPixels: 1e9, tileScale: 4}),
+    total: ee.Image.constant(1).clip(aoi).reduceRegion({reducer: ee.Reducer.count(), geometry: aoi, scale: 10, maxPixels: 1e9, tileScale: 4})
   }), {}));
   var medias = ee.Dictionary(datos.get('medias', {}));
   var validos = ee.Number(ee.Dictionary(datos.get('validos', {})).get('NDVI', 0));

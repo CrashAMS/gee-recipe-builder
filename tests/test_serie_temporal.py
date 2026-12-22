@@ -134,7 +134,7 @@ def test_serie_periodo_un_solo_getinfo_y_medias(monkeypatch):
     assert ("filterDate", ("2024-01-01", "2024-02-01")) in log
     reducciones = [k for nombre, k in log if nombre == "reduceRegion"]
     assert [k["reducer"] for k in reducciones] == ["mean", "count"]   # medias y conteo de válidos
-    assert all(k["scale"] == 20 and k["maxPixels"] == 1e9 and k["geometry"] == "AOI" for k in reducciones)
+    assert all(k["scale"] == 20 and k["maxPixels"] == 1e9 and k["tileScale"] == ejecutor.TILE_SCALE_SERIE and k["geometry"] == "AOI" for k in reducciones)
 
 
 def test_serie_periodo_sin_imagenes_devuelve_none(monkeypatch):

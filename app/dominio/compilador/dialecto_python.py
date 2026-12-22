@@ -149,7 +149,7 @@ def _serie(s: Serie) -> list[str]:
         "    sub = col.filterDate(ini, fin)",
         "    n = sub.size()",
         f"    comp = sub.{reductor(s.reductor)}.select({bandas!r})",
-        f"    kw = dict(geometry=aoi, scale={s.escala_m}, maxPixels=1e9)",
+        f"    kw = dict(geometry=aoi, scale={s.escala_m}, maxPixels=1e9, tileScale=4)",
         f"    # {_c.COMENTARIO_COBERTURA}",
         "    datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({",
         "        'medias': comp.reduceRegion(reducer=ee.Reducer.mean(), **kw),",

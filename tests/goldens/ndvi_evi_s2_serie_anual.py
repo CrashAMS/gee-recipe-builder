@@ -42,7 +42,7 @@ def fila(ini, fin):
     sub = col.filterDate(ini, fin)
     n = sub.size()
     comp = sub.mean().select(['NDVI', 'EVI'])
-    kw = dict(geometry=aoi, scale=10, maxPixels=1e9)
+    kw = dict(geometry=aoi, scale=10, maxPixels=1e9, tileScale=4)
     # pct_zona_con_dato = píxeles con dato tras la máscara / píxeles de la zona. Con poco porcentaje la media sale de una parte chica de la zona: no la compares con los períodos despejados.
     datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({
         'medias': comp.reduceRegion(reducer=ee.Reducer.mean(), **kw),

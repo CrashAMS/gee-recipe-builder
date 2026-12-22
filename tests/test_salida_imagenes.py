@@ -431,6 +431,112 @@ def test_construir_imagen_serie_una_banda_por_indice_y_periodo(monkeypatch):
     assert Fake.constante == [0, 0] and Fake.float_ok
 
 
+@pytest.mark.parametrize("archivos", ["separados", "stack"])
+def test_descarga_serie_un_pedido_por_periodo(monkeypatch, tmp_path, archivos):
+    """Las imágenes de la serie a disco: una descarga por período (no un stack con todos, que revienta
+    la memoria de GEE), con las bandas `<INDICE>_<etiqueta>` y todo en la carpeta `<base>/`."""
+    from app.gee import ejecutor
+
+    class Img:
+        def rename(self, bandas):
+            self.bandas = bandas
+            return self
+
+        def clip(self, aoi):
+            return self
+
+    class Aoi:
+        def bounds(self):
+            return self
+
+        def getInfo(self):
+            return {"coordinates": [[[-58.5, -34.5], [-58.49, -34.5], [-58.49, -34.49], [-58.5, -34.49]]]}
+
+    llamadas, apilado = [], {}
+
+    def bajar(img, aoi, scale, crs, ruta, **kw):
+        llamadas.append((img.bandas, ruta, kw))
+        if "archivos" not in kw:
+            open(ruta, "wb").close()
+
+    def apilar(rutas, salida, nombres, orden):
+        apilado.update(rutas=rutas, salida=salida, nombres=nombres, orden=orden)
+
+    monkeypatch.setattr(ejecutor, "_composiciones_serie",
+                        lambda sol: [("2023-01", Img()), ("2023-02", Img())])
+    monkeypatch.setattr(ejecutor, "construir_imagen", lambda sol: pytest.fail("no arma el stack entero"))
+    monkeypatch.setattr(ejecutor, "descargar_imagen", bajar)
+    monkeypatch.setattr(ejecutor, "apilar_tifs", apilar)
+    sol = ejecutor.SolicitudEjecucion("c", Aoi(), "2023-01-01", "2023-03-01", ["NDVI", "EVI"], False,
+                                      "median", 10, periodo="mensual", imagenes_serie=True, archivos=archivos)
+    destino = tmp_path / "serie.tif"
+    devuelto = ejecutor.ejecutar_a_disco(sol, str(destino))
+    assert [b for b, _, _ in llamadas] == [["NDVI_2023-01", "EVI_2023-01"], ["NDVI_2023-02", "EVI_2023-02"]]
+    if archivos == "separados":
+        assert devuelto == str(tmp_path / "serie")
+        assert all(r == str(destino) and kw["archivos"] == "separados" for _, r, kw in llamadas)
+    else:
+        # stack: los parciales por período se unen en UN .tif, bandas agrupadas por índice
+        parciales = [str(tmp_path / "serie" / f"serie_{e}.tif") for e in ("2023-01", "2023-02")]
+        assert [r for _, r, _ in llamadas] == parciales == apilado["rutas"]
+        assert devuelto == str(destino) == apilado["salida"]
+        assert apilado["nombres"] == ["NDVI_2023-01", "NDVI_2023-02", "EVI_2023-01", "EVI_2023-02"]
+        assert apilado["orden"] == [(0, 0), (1, 0), (0, 1), (1, 1)]
+        assert not (tmp_path / "serie").exists()
+
+
+def _tif_tiles(ruta, e, valores, ancho=3, alto=2, tile=2):
+    """TIFF mínimo en tiles, sin compresión, uint8, una banda; cada tile lleno con un valor."""
+    import struct
+    n_tiles = len(valores)
+    datos = [bytes([v]) * tile * tile for v in valores]
+    tags = [(256, 3, 1, ancho), (257, 3, 1, alto), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1),
+            (277, 3, 1, 1), (322, 3, 1, tile), (323, 3, 1, tile)]
+    ifd = 8
+    fin_ifd = ifd + 2 + 12 * (len(tags) + 2) + 4
+    offs = [fin_ifd + 8 * n_tiles + i * tile * tile for i in range(n_tiles)]
+    cab = (b"II*\x00" if e == "<" else b"MM\x00*") + struct.pack(f"{e}I", ifd)
+    cuerpo = struct.pack(f"{e}H", len(tags) + 2)
+    for t, tipo, n, v in tags:
+        cuerpo += struct.pack(f"{e}HHI", t, tipo, n) + struct.pack(f"{e}H", v) + b"\x00\x00"
+    cuerpo += struct.pack(f"{e}HHII", 324, 4, n_tiles, fin_ifd)
+    cuerpo += struct.pack(f"{e}HHII", 325, 4, n_tiles, fin_ifd + 4 * n_tiles) + struct.pack(f"{e}I", 0)
+    extra = struct.pack(f"{e}{n_tiles}I", *offs) + struct.pack(f"{e}{n_tiles}I", *[tile * tile] * n_tiles)
+    with open(ruta, "wb") as f:
+        f.write(cab + cuerpo + extra + b"".join(datos))
+
+
+@pytest.mark.parametrize("e", ["<", ">"])
+def test_apilar_tifs_copia_tiles_por_banda(tmp_path, e):
+    """GEE baja big-endian: se respeta el orden de bytes y cada banda de salida es un plano de tiles."""
+    from app.gee import apilar_tif as at
+    a, b = tmp_path / "a.tif", tmp_path / "b.tif"
+    _tif_tiles(a, e, [1, 2])
+    _tif_tiles(b, e, [3, 4])
+    salida = tmp_path / "s.tif"
+    at.apilar_tifs([str(a), str(b)], str(salida), ["X_1", "X_2"])
+    t = at._leer(str(salida))
+    assert t.e == e and t.entero(at.SPP) == 2 and t.entero(at.PLANAR) == 2
+    offs, largos = t.enteros(at.TILE_OFF), t.enteros(at.TILE_BYTES)
+    assert [t.datos[o] for o in offs] == [1, 2, 3, 4] and set(largos) == {4}
+    assert b'role="description">X_2<' in t.tags[at.GDAL_METADATA][2]
+
+
+def test_apilar_tifs_grilla_distinta_no_se_une(tmp_path):
+    from app.gee import apilar_tif as at
+    a, b = tmp_path / "a.tif", tmp_path / "b.tif"
+    _tif_tiles(a, ">", [1, 2])
+    _tif_tiles(b, ">", [3, 4], ancho=4)
+    with pytest.raises(at.ApilarNoPosible):
+        at.apilar_tifs([str(a), str(b)], str(tmp_path / "s.tif"), ["X_1", "X_2"])
+
+
+def test_error_de_memoria_se_explica():
+    from app.gee.errores import ComputoDemasiadoGrande, clasificar_error
+    e = clasificar_error(Exception("User memory limit exceeded."))
+    assert isinstance(e, ComputoDemasiadoGrande) and "Google Drive" in str(e)
+
+
 def test_scripts_serie_castean_a_float():
     r = _receta(**SERIE_MENSUAL, imagenes_serie=True, salida=Salida.DRIVE)
     assert ".toFloat()" in dialecto_js.compilar(r) and ".toFloat()" in dialecto_python.compilar(r)
