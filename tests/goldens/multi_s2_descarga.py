@@ -27,7 +27,7 @@ def mascara_calidad(img):
 col = col.map(mascara_calidad)
 col = col.scaleAndOffset()
 # Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
-col = col.spectralIndices(['NDVI', 'EVI', 'NDWI'], g=2.6)
+col = col.spectralIndices(['NDVI', 'EVI', 'NDWI'], G=2.6)
 # Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().
 img = col.median().clip(aoi)
 # Salida: link de descarga directa (GeoTIFF, hasta ~32 MB); pegalo en el navegador.

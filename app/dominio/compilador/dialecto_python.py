@@ -7,14 +7,14 @@ from app.dominio.tabla_poligonos import es_circular
 from app.dominio.compilador import comentarios as _c
 from app.dominio.compilador import mascara_extra as _mx
 from app.dominio.catalogo.sensores import PERFILES
-from app.dominio.catalogo.propios import descomponer
+from app.dominio.catalogo.propios import descomponer, kwargs_eemont
 from app.dominio.compilador.plan import (
     PlanCompilacion, Segmento, Serie, Tabla, TipoPaso, construir_plan, unir,
     verificar_tipos)
 
 
 def _params_kwargs(parametros) -> str:
-    return "".join(f", {k}={v}" for k, v in dict(parametros).items())
+    return "".join(f", {k}={v}" for k, v in kwargs_eemont(parametros).items())
 
 
 def _mascara_y_escala(plan: PlanCompilacion, sangria: str) -> list[str]:

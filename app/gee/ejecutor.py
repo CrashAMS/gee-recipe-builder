@@ -114,9 +114,9 @@ def _calcular_indices(sol: SolicitudEjecucion, col: "ee.ImageCollection") -> "ee
     los de expresión propia (kNDVI = tanh(NDVI²)) con `expression`. Mismo reparto que los scripts."""
     d = _propios.descomponer(sol.indices, sol.params_indice)
     if d.comunes:
-        col = col.spectralIndices(list(d.comunes), **d.params_comunes)
+        col = col.spectralIndices(list(d.comunes), **_propios.kwargs_eemont(d.params_comunes))
     for indice, kw in d.propios:
-        col = col.spectralIndices([indice], **kw)
+        col = col.spectralIndices([indice], **_propios.kwargs_eemont(kw))
     perfil = PERFILES[sol.collection_id]
     for indice, expr, simbolos in d.expresiones:
         col = col.map(lambda img, i=indice, e=expr, ss=simbolos: img.addBands(
