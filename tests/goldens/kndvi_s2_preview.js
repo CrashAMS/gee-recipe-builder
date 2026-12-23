@@ -16,7 +16,7 @@ var col = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
 col = col.map(escalarS2);
 // Calcula los índices espectrales. Para otro índice, cambiá el nombre en la lista.
 col = col.map(function(img){
-  // kNDVI = tanh(NDVI²): la forma cerrada de Camps-Valls et al. (2021) con sigma = 0.5*(N+R).
+  // kNDVI: tanh(NDVI²), la forma cerrada de Camps-Valls et al. (2021) con sigma = 0.5*(N+R).
   img = img.addBands(img.expression('tanh(((N - R) / (N + R)) ** 2)', {N: img.select('B8'), R: img.select('B4')}).rename('kNDVI'));
   return img;
 });

@@ -7,7 +7,7 @@ from app.dominio.tabla_poligonos import es_circular
 from app.dominio.compilador import comentarios as _c
 from app.dominio.compilador import mascara_extra as _mx
 from app.dominio.catalogo.sensores import PERFILES
-from app.dominio.catalogo.propios import descomponer, kwargs_eemont
+from app.dominio.catalogo.propios import comentario_expresion, descomponer, kwargs_eemont
 from app.dominio.compilador.plan import (
     PlanCompilacion, Segmento, Serie, Tabla, TipoPaso, construir_plan, unir,
     verificar_tipos)
@@ -34,7 +34,7 @@ def _indices(plan: PlanCompilacion, sangria: str) -> list[str]:
     """Una llamada con los índices comunes, una por índice de parámetro propio (SAVI.L) y la
     expresión de los de fórmula propia (kNDVI = tanh(NDVI²)); ver catalogo/propios."""
     ind = plan.paso(TipoPaso.INDICES)
-    d = descomponer(ind.nombres, ind.parametros)
+    d = descomponer(ind.nombres, ind.parametros, plan.paso(TipoPaso.FUENTE).coleccion)
     lineas = [f"{sangria}# {_c.BLOQUES['indices']}"]
     if d.comunes:
         nombres = ", ".join(repr(n) for n in d.comunes)
@@ -44,7 +44,7 @@ def _indices(plan: PlanCompilacion, sangria: str) -> list[str]:
     bandas = PERFILES[plan.paso(TipoPaso.FUENTE).coleccion].bandas
     for i, expr, simbolos in d.expresiones:
         mapa = ", ".join(f"{s!r}: img.select({bandas[s]!r})" for s in simbolos)
-        lineas += [f"{sangria}# {i}: tanh(NDVI²), la forma cerrada de Camps-Valls et al. (2021) con sigma = 0.5*(N+R)",
+        lineas += [f"{sangria}# {i}: {comentario_expresion(i)}",
                    f"{sangria}col = col.map(lambda img: img.addBands(",
                    f"{sangria}    img.expression({expr!r}, {{{mapa}}}).rename({i!r})))"]
     return lineas

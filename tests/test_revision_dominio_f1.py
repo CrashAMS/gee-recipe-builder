@@ -16,6 +16,9 @@ FC = {"type": "FeatureCollection", "features": [
     {"type": "Feature", "geometry": AOI, "properties": {"lote": "L1"}}]}
 
 
+_S2SR = "COPERNICUS/S2_SR_HARMONIZED"
+
+
 def _r(sensor="COPERNICUS/S2_SR_HARMONIZED", indices=("NDVI",), **kw):
     base = dict(sensor=sensor, indices=list(indices), geometria=AOI, fecha_inicio="2023-01-01",
                 fecha_fin="2023-12-31", mascara_nubes=True, composicion=Composicion.MEDIANA,
@@ -150,10 +153,10 @@ def test_savi_y_evi_se_calculan_con_su_propio_L():
 def test_savi_con_L_elegido_y_receta_vieja_con_L_suelto():
     py = dialecto_python.compilar(_r(indices=("SAVI",), parametros={"SAVI.L": 0.25}))
     assert "spectralIndices(['SAVI'], L=0.25)" in py
-    viejo = descomponer(["SAVI"], {"L": 1.0})            # receta anterior: L compartido
+    viejo = descomponer(["SAVI"], {"L": 1.0}, _S2SR)     # receta anterior: L compartido
     assert viejo.propios == (("SAVI", {"L": 1.0}),)
-    assert descomponer(["SAVI"], {}).propios == (("SAVI", {"L": 0.5}),)
-    sin = descomponer(["NDVI"], {})
+    assert descomponer(["SAVI"], {}, _S2SR).propios == (("SAVI", {"L": 0.5}),)
+    sin = descomponer(["NDVI"], {}, _S2SR)
     assert sin.comunes == ("NDVI",) and not sin.propios
 
 

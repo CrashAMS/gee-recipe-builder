@@ -14,7 +14,7 @@ GEE en vivo — el contrato lo fija el golden test, no la fidelidad runtime.
 from app.dominio.receta import Receta, Salida
 from app.dominio.catalogo.sensores import PERFILES
 from app.dominio.catalogo.indices import cargar_catalogo
-from app.dominio.catalogo.propios import descomponer
+from app.dominio.catalogo.propios import comentario_expresion, descomponer
 from app.dominio.compilador.base import geojson_js, prop_nubes_filtro, reductor
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.errores import MascaraNoDisponibleJS
@@ -249,7 +249,7 @@ def _cuerpo_indices_js(plan: PlanCompilacion, sangria: str) -> list[str]:
     Sin propios queda el `return spectral.computeIndex(...)` de siempre."""
     ind = plan.paso(TipoPaso.INDICES)
     coleccion = plan.paso(TipoPaso.FUENTE).coleccion
-    d = descomponer(ind.nombres, ind.parametros)
+    d = descomponer(ind.nombres, ind.parametros, coleccion)
     llamadas = []
     if d.comunes:
         n = ", ".join(f"'{x}'" for x in d.comunes)
@@ -264,7 +264,7 @@ def _cuerpo_indices_js(plan: PlanCompilacion, sangria: str) -> list[str]:
     bandas = PERFILES[coleccion].bandas
     for i, expr, simbolos in d.expresiones:
         mapa = ", ".join(f"{s}: img.select('{bandas[s]}')" for s in simbolos)
-        lineas += [f"{sangria}// {i} = tanh(NDVI²): la forma cerrada de Camps-Valls et al. (2021) con sigma = 0.5*(N+R).",
+        lineas += [f"{sangria}// {i}: {comentario_expresion(i)}.",
                    f"{sangria}img = img.addBands(img.expression('{expr}', {{{mapa}}}).rename('{i}'));"]
     return lineas + [f"{sangria}return img;"]
 

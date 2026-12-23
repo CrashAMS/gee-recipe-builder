@@ -112,7 +112,7 @@ def _procesar_coleccion(sol: SolicitudEjecucion, col: "ee.ImageCollection") -> "
 def _calcular_indices(sol: SolicitudEjecucion, col: "ee.ImageCollection") -> "ee.ImageCollection":
     """Índices comunes en una llamada; los de parámetro propio (SAVI.L) en una llamada cada uno;
     los de expresión propia (kNDVI = tanh(NDVI²)) con `expression`. Mismo reparto que los scripts."""
-    d = _propios.descomponer(sol.indices, sol.params_indice)
+    d = _propios.descomponer(sol.indices, sol.params_indice, sol.collection_id)
     if d.comunes:
         col = col.spectralIndices(list(d.comunes), **_propios.kwargs_eemont(d.params_comunes))
     for indice, kw in d.propios:

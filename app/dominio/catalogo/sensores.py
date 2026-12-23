@@ -104,6 +104,23 @@ _MCD43A4 = {"B": "Nadir_Reflectance_Band3", "G": "Nadir_Reflectance_Band4",
             "R": "Nadir_Reflectance_Band1", "N": "Nadir_Reflectance_Band2",
             "S1": "Nadir_Reflectance_Band6", "S2": "Nadir_Reflectance_Band7"}
 
+# Longitud de onda central (nm) de las bandas que usan las fórmulas con `lambda*` (FAI, FDI, CRSWIR…).
+# Son del sensor, no un parámetro a elegir. Transcripto de `_get_expression_map` de ee_extra.
+_ONDAS = (                      # (fragmento del cid, {símbolo: nm})
+    ("COPERNICUS/S2", {"G": 559.8, "R": 664.6, "N": 832.8, "N2": 864.7, "S1": 1613.7, "S2": 2202.4}),
+    ("LANDSAT/LC0", {"G": 560.0, "R": 655.0, "N": 865.0, "S1": 1610.0, "S2": 2200.0}),
+    ("LANDSAT/LE07", {"G": 560.0, "R": 660.0, "N": 835.0, "S1": 1650.0, "S2": 2220.0}),
+    ("LANDSAT/LT0", {"G": 560.0, "R": 660.0, "N": 830.0, "S1": 1650.0, "S2": 2215.0}),
+    ("MODIS/", {"G": 555.0, "R": 645.0, "N": 858.5, "S1": 1640.0, "S2": 2130.0}),
+)
+
+
+def longitudes_onda(cid: str) -> dict[str, float]:
+    """{'lambdaR': 664.6, ...} (nm) de la colección."""
+    ondas = next(v for k, v in _ONDAS if cid.startswith(k))
+    return {f"lambda{s}": nm for s, nm in ondas.items()}
+
+
 # collection IDs con maskClouds disponible (ee_extra/QA/clouds.py::maskClouds lookup).
 # NOTA: S2 TOA (COPERNICUS/S2, COPERNICUS/S2_HARMONIZED) NO está acá — soporta índices
 # pero no máscara ([HALLAZGO-2.4]). MOD09GQ/MYD09GQ tampoco (sólo Q1/A1/GA de MODIS).

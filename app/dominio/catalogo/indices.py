@@ -74,6 +74,8 @@ def _clasificar(short_name: str, bands: list[str]) -> tuple[frozenset[str], dict
         params[k] = ParametroAjustable(k, default, desc)
     if short_name in _propios.EXPRESIONES_PROPIAS:
         params.pop("sigma", None)                     # kNDVI = tanh(NDVI²): sin sigma que ajustar
+    if short_name in _propios.EXPRESIONES_ONDA:       # longitudes de onda: del sensor, no se ajustan
+        params = {k: p for k, p in params.items() if not k.startswith("lambda")}
     return frozenset(bandas), params
 
 
