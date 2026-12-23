@@ -870,7 +870,13 @@ class VentanaPrincipal(QMainWindow):
 
     def _on_ok(self, ruta) -> None:
         self.statusBar().showMessage(f"Descarga lista: {ruta}")
-        if Path(ruta).is_dir():
+        r = self._receta_en_curso
+        if Path(ruta).is_dir() and r is not None and r.archivos == "stack":
+            QMessageBox.warning(
+                self, "Imágenes sin unir",
+                "Las imágenes se descargaron bien, pero no se pudieron unir en un solo GeoTIFF: quedó "
+                f"uno por período en la carpeta:\n{ruta}\n\nEl motivo está en no_se_pudo_unir.txt.")
+        elif Path(ruta).is_dir():
             QMessageBox.information(self, "Listo", f"Imágenes descargadas (un GeoTIFF por banda) en la carpeta:\n{ruta}")
         else:
             QMessageBox.information(self, "Listo", f"Imagen descargada en:\n{ruta}")
@@ -943,7 +949,9 @@ class VentanaPrincipal(QMainWindow):
             self._dialogo_serie.deleteLater()
         nombre = (f"serie_{nombre_bandas(receta.indices)}_{receta.periodo}_"
                   f"{receta.fecha_inicio}_{receta.fecha_fin}.csv")
-        dlg = DialogoSerie(receta.indices, len(lista), sugerencia_csv=nombre, parent=self)
+        dlg = DialogoSerie(receta.indices, len(lista), sugerencia_csv=nombre, resumen=receta.resumen_zona,
+                           composicion=self.form.combo_comp.itemText(
+                               self.form.combo_comp.findData(receta.composicion.value)), parent=self)
         worker = WorkerSerieTemporal(receta)
         s = worker.senales
         s.progreso.connect(dlg.on_progreso)

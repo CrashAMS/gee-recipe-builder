@@ -1,4 +1,5 @@
 """Receta -> script Python (earthengine-api + eemont), renderizando el plan neutral."""
+from app.dominio import resumen_zona as _rz
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.receta import Receta
 from app.dominio.receta import Salida as DestinoSalida
@@ -140,8 +141,8 @@ def _cola_salida(plan: PlanCompilacion) -> list[str]:
 
 def _serie(s: Serie) -> list[str]:
     """Serie temporal (F8): períodos literales del generador -> FeatureCollection con las
-    columnas del CSV de la app (`periodo_inicio`, `periodo_fin`, `<indice>_mean`, `n_escenas`, `pct_zona_con_dato`)."""
-    lineas = [f"# {_c.BLOQUES['serie']}", "periodos = ["] + [f"    ({ini!r}, {fin!r})," for ini, fin in s.periodos] + ["]", ""]
+    columnas del CSV de la app (`periodo_inicio`, `periodo_fin`, `<indice>_<resumen>`, `n_escenas`, `pct_zona_con_dato`)."""
+    lineas = [f"# {_c.comentario_serie(s.resumen)}", "periodos = ["] + [f"    ({ini!r}, {fin!r})," for ini, fin in s.periodos] + ["]", ""]
     bandas = list(s.indices)
     lineas += [
         "",
@@ -150,20 +151,20 @@ def _serie(s: Serie) -> list[str]:
         "    n = sub.size()",
         f"    comp = sub.{reductor(s.reductor)}.select({bandas!r})",
         f"    kw = dict(geometry=aoi, scale={s.escala_m}, maxPixels=1e9, tileScale=4)",
-        f"    # {_c.COMENTARIO_COBERTURA}",
+        f"    # {_c.comentario_cobertura(s.resumen)}",
         "    datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({",
-        "        'medias': comp.reduceRegion(reducer=ee.Reducer.mean(), **kw),",
+        f"        'valores': comp.reduceRegion(reducer={_rz.reducer_py(s.resumen)}, **kw),",
         f"        'validos': comp.select({s.indices[0]!r}).reduceRegion(reducer=ee.Reducer.count(), **kw),",
         "        'total': ee.Image.constant(1).clip(aoi).reduceRegion(reducer=ee.Reducer.count(), **kw),",
         "    }), {}))",
-        "    medias = ee.Dictionary(datos.get('medias', {}))",
+        "    valores = ee.Dictionary(datos.get('valores', {}))",
         f"    validos = ee.Number(ee.Dictionary(datos.get('validos', {{}})).get({s.indices[0]!r}, 0))",
         "    total = ee.Number(ee.Dictionary(datos.get('total', {})).get('constant', 0))",
         "    props = {'periodo_inicio': ini, 'periodo_fin': fin}",
     ]
     for i in s.indices:
-        lineas.append(f"    props[{i + '_mean'!r}] = ee.Algorithms.If("
-                      f"medias.contains({i!r}), medias.get({i!r}), None)")
+        lineas.append(f"    props[{f'{i}_{s.resumen}'!r}] = ee.Algorithms.If("
+                      f"valores.contains({i!r}), valores.get({i!r}), None)")
     lineas += [
         "    props['n_escenas'] = n   # escenas que tocan la zona, antes de la máscara de nubes",
         "    props['pct_zona_con_dato'] = ee.Algorithms.If(total.gt(0), "

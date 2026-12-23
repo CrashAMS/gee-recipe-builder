@@ -323,6 +323,11 @@ def test_receta_del_formulario_lleva_los_campos(ventana):
     f.chk_imagenes_serie.setChecked(True)
     r = f.receta_actual()
     assert r.imagenes_serie and r.archivos == "separados" and r.producto is Producto.SERIE_TEMPORAL
+    f.combo_resumen.setCurrentIndex(f.combo_resumen.findData("median"))
+    assert f.receta_actual().resumen_zona == "median"
+    _producto(f, Producto.IMAGEN)
+    assert f.receta_actual().resumen_zona == "mean"          # la mediana de la serie no se arrastra
+    _producto(f, Producto.SERIE_TEMPORAL)
     _salida(f, "preview")
     assert f.receta_actual() is None and "Descarga o Drive" in f.ultimo_error()
 
@@ -520,6 +525,102 @@ def test_apilar_tifs_copia_tiles_por_banda(tmp_path, e):
     offs, largos = t.enteros(at.TILE_OFF), t.enteros(at.TILE_BYTES)
     assert [t.datos[o] for o in offs] == [1, 2, 3, 4] and set(largos) == {4}
     assert b'role="description">X_2<' in t.tags[at.GDAL_METADATA][2]
+
+
+def _tif_intercalado(ruta, e, bandas, tile=16, predictor=1):
+    """Como los manda GEE con 2+ bandas: float32 intercalado por píxel, deflate, sin tag 284.
+    `bandas`: array (banda, alto, ancho); los tiles del borde se rellenan con 0."""
+    import struct
+    import zlib
+
+    import numpy as np
+    spp, alto, ancho = bandas.shape
+    ny, nx = -(-alto // tile), -(-ancho // tile)
+    lleno = np.zeros((spp, ny * tile, nx * tile), f"{e}f4")
+    lleno[:, :alto, :ancho] = bandas
+    tiles = [zlib.compress(lleno[:, y * tile:(y + 1) * tile, x * tile:(x + 1) * tile]
+                           .transpose(1, 2, 0).tobytes()) for y in range(ny) for x in range(nx)]
+    n = len(tiles)
+    assert n > 1 and spp == 2
+    ifd_fin = 8 + 2 + 12 * 12 + 4
+    datos = ifd_fin + 8 * n
+    offs = [datos + sum(map(len, tiles[:i])) for i in range(n)]
+    cortos = [(256, 1, (ancho, 0)), (257, 1, (alto, 0)), (258, 2, (32, 32)), (259, 1, (32946, 0)),
+              (262, 1, (1, 0)), (277, 1, (2, 0)), (317, 1, (predictor, 0)), (322, 1, (tile, 0)),
+              (323, 1, (tile, 0))]
+    ent = [struct.pack(f"{e}HHIHH", tag, 3, c, *v) for tag, c, v in cortos]
+    ent += [struct.pack(f"{e}HHII", 324, 4, n, ifd_fin), struct.pack(f"{e}HHII", 325, 4, n, ifd_fin + 4 * n),
+            struct.pack(f"{e}HHIHH", 339, 3, 2, 3, 3)]
+    with open(ruta, "wb") as f:
+        f.write((b"II*\x00" if e == "<" else b"MM\x00*") + struct.pack(f"{e}IH", 8, len(ent)) + b"".join(ent)
+                + struct.pack(f"{e}I", 0) + struct.pack(f"{e}{n}I", *offs)
+                + struct.pack(f"{e}{n}I", *map(len, tiles)) + b"".join(tiles))
+
+
+@pytest.mark.parametrize("e", ["<", ">"])
+def test_apilar_tifs_separa_bandas_intercaladas_en_varios_tiles(tmp_path, e):
+    """NDVI + EVI: GEE intercala las bandas por píxel. Antes no se unían y quedaban los sueltos."""
+    import zlib
+
+    import numpy as np
+
+    from app.gee import apilar_tif as at
+    alto, ancho, tile = 20, 37, 16                       # 2 x 3 tiles
+    datos = np.random.default_rng(1).random((2, 2, alto, ancho)).astype("f4")
+    datos[0, 1, :3, :3] = -np.inf                        # sin dato, como lo marca GEE
+    rutas = []
+    for p in range(2):
+        rutas.append(str(tmp_path / f"{p}.tif"))
+        _tif_intercalado(rutas[-1], e, datos[p])
+    orden = [(0, 0), (1, 0), (0, 1), (1, 1)]
+    salida = str(tmp_path / "s.tif")
+    at.apilar_tifs(rutas, salida, ["NDVI_1", "NDVI_2", "EVI_1", "EVI_2"], orden)
+    t = at._leer(salida)
+    assert t.entero(at.SPP) == 4 and t.entero(at.PLANAR) == 2 and t.entero(at.COMPRESION) == 32946
+    tiles = [np.frombuffer(zlib.decompress(t.datos[o:o + n]), f"{e}f4").reshape(tile, tile)
+             for o, n in zip(t.enteros(at.TILE_OFF), t.enteros(at.TILE_BYTES))]
+    assert len(tiles) == 4 * 6
+    for j, (p, k) in enumerate(orden):
+        banda = np.block([[tiles[j * 6 + y * 3 + x] for x in range(3)] for y in range(2)])
+        assert np.array_equal(banda[:alto, :ancho], datos[p, k])
+
+
+def test_apilar_tifs_intercalado_con_predictor_no_se_une(tmp_path):
+    import numpy as np
+
+    from app.gee import apilar_tif as at
+    a = str(tmp_path / "a.tif")
+    _tif_intercalado(a, ">", np.zeros((2, 20, 20), "f4"), predictor=3)
+    with pytest.raises(at.ApilarNoPosible, match="predictor 3"):
+        at.apilar_tifs([a], str(tmp_path / "s.tif"), ["X", "Y"])
+
+
+def test_si_no_se_puede_unir_queda_el_motivo_y_se_avisa(monkeypatch, tmp_path, ventana):
+    from app.gee import ejecutor
+    from app.ui import ventana_principal as vp
+
+    class Img:
+        def rename(self, _): return self
+        def clip(self, _): return self
+
+    def no_se_puede(*a):
+        raise ejecutor.ApilarNoPosible("grilla distinta")
+    monkeypatch.setattr(ejecutor, "_composiciones_serie", lambda sol: [("2023", Img())])
+    monkeypatch.setattr(ejecutor, "descargar_imagen", lambda i, a, s, c, ruta: open(ruta, "wb").close())
+    monkeypatch.setattr(ejecutor, "apilar_tifs", no_se_puede)
+    sol = ejecutor.SolicitudEjecucion("c", "AOI", "2023-01-01", "2024-01-01", ["NDVI", "EVI"], False,
+                                      "median", 10, periodo="anual", imagenes_serie=True)
+    carpeta = ejecutor._descargar_serie_por_periodo(sol, str(tmp_path / "s.tif"))
+    assert (tmp_path / "s" / "s_2023.tif").exists()
+    assert "grilla distinta" in (tmp_path / "s" / ejecutor.ARCHIVO_MOTIVO).read_text(encoding="utf-8")
+
+    avisos = []
+    monkeypatch.setattr(vp.QMessageBox, "warning", lambda *a: avisos.append(("aviso", a[2])))
+    monkeypatch.setattr(vp.QMessageBox, "information", lambda *a: avisos.append(("listo", a[2])))
+    for archivos in ("stack", "separados"):
+        ventana._receta_en_curso = _receta(**SERIE_ANUAL, imagenes_serie=True, archivos=archivos)
+        ventana._on_ok(carpeta)
+    assert [t for t, _ in avisos] == ["aviso", "listo"] and ejecutor.ARCHIVO_MOTIVO in avisos[0][1]
 
 
 def test_apilar_tifs_grilla_distinta_no_se_une(tmp_path):

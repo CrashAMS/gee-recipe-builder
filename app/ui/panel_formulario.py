@@ -17,6 +17,7 @@ from app.dominio.estimador import aviso_de_tamano
 from app.dominio.errores import DemasiadosPeriodos, FuenteAOIError
 from app.dominio.periodos import TOPE_PERIODOS, periodos
 from app.dominio import salida_imagenes as _img
+from app.dominio.resumen_zona import ETIQUETAS as ETIQUETAS_RESUMEN, MEDIA, RESUMENES
 from app.dominio.receta import (
     MOTIVO_SOMBREADO_TABLA, PERIODOS, Composicion, Producto, Receta, Salida)
 from app.ui import tema
@@ -44,7 +45,7 @@ PRODUCTOS = [  # (etiqueta, Producto)
 DESCRIPCION_PRODUCTO = {
     Producto.IMAGEN: "Un mapa (GeoTIFF) del período: una composición por píxel.",
     Producto.COMPARACION: "Dos mapas (antes y después) y su diferencia (dX), en GeoTIFF.",
-    Producto.SERIE_TEMPORAL: ("Un valor promedio de la zona por período: gráfico y CSV. Tildá "
+    Producto.SERIE_TEMPORAL: ("Un valor de la zona por período (media o mediana de sus píxeles): gráfico y CSV. Tildá "
                               "'Descargar también las imágenes de cada período' para bajar el mapa de cada uno."),
     Producto.TABLA_POLIGONOS: "Una fila por polígono con estadísticas del índice (CSV), sin mapa.",
 }
@@ -316,6 +317,13 @@ class PanelFormulario(QWidget):
         self.combo_periodo = QComboBox()
         for p in PERIODOS:                     # única fuente de los valores de período
             self.combo_periodo.addItem(_ETIQUETAS_PERIODO.get(p, p), p)
+        self.combo_resumen = QComboBox()
+        for valor in RESUMENES:
+            self.combo_resumen.addItem(ETIQUETAS_RESUMEN[valor], valor)
+        self.combo_resumen.setToolTip(
+            "Cómo se resumen los píxeles de la zona en el valor de cada período. Media: cuenta cada "
+            "superficie por lo que ocupa. Mediana: el píxel típico, un lote muy distinto casi no la mueve. "
+            "Es aparte de Composición, que combina las fechas de cada píxel.")
         self.spin_escala = QSpinBox()
         self.spin_escala.setRange(10, 1000)
         self.spin_escala.setValue(10)
@@ -379,6 +387,7 @@ class PanelFormulario(QWidget):
         f_r.addRow("Producto", self.combo_producto)
         f_r.addRow(self.lbl_desc_producto)
         f_r.addRow("Período", self.combo_periodo)
+        f_r.addRow("Resumen zona", self.combo_resumen)
         f_r.addRow(self.chk_imagenes_serie)
         f_r.addRow("Salida", self.combo_salida)
         f_r.addRow("Archivos", self.combo_archivos)
@@ -398,7 +407,8 @@ class PanelFormulario(QWidget):
         # Combos que se dimensionan por su ítem más largo (nombres de sensor) empujaban
         # la columna de etiquetas: se dimensionan por un largo mínimo y crecen con la tarjeta.
         for combo in (self.combo_dominio, self.combo_sensor, self.combo_comp, self.combo_salida,
-                      self.combo_producto, self.combo_periodo, self.combo_archivos):
+                      self.combo_producto, self.combo_periodo, self.combo_resumen,
+                      self.combo_archivos):
             combo.setSizeAdjustPolicy(
                 QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(16)
@@ -437,7 +447,8 @@ class PanelFormulario(QWidget):
             self.combo_comp.currentIndexChanged,
             self.spin_escala.valueChanged, self.combo_salida.currentIndexChanged,
             self.combo_producto.currentIndexChanged, self.combo_periodo.currentIndexChanged,
-            self.chk_imagenes_serie.toggled, self.combo_archivos.currentIndexChanged,
+            self.combo_resumen.currentIndexChanged, self.chk_imagenes_serie.toggled,
+            self.combo_archivos.currentIndexChanged,
         ):
             sig.connect(self.cambiado)
         self._on_aoi_cambiado()
@@ -948,6 +959,7 @@ class PanelFormulario(QWidget):
             return
         prod = self.producto_actual()
         self._form_resto.setRowVisible(self.combo_periodo, prod is Producto.SERIE_TEMPORAL)
+        self._form_resto.setRowVisible(self.combo_resumen, prod is Producto.SERIE_TEMPORAL)
         self.lbl_desc_producto.setText(DESCRIPCION_PRODUCTO[prod])
         self._actualizar_archivos()
         comparar = prod is Producto.COMPARACION
@@ -1323,6 +1335,8 @@ class PanelFormulario(QWidget):
             archivos=self._archivos_actual(),
             imagenes_serie=(self.producto_actual() is Producto.SERIE_TEMPORAL
                             and self.chk_imagenes_serie.isChecked()),
+            resumen_zona=(self.combo_resumen.currentData()
+                          if self.producto_actual() is Producto.SERIE_TEMPORAL else MEDIA),
         )
 
     def _archivos_actual(self) -> str:
@@ -1408,6 +1422,7 @@ class PanelFormulario(QWidget):
             else:
                 avisos.append(f"La salida '{r.salida.value}' no está disponible: se dejó la actual.")
             self.combo_producto.setCurrentIndex(idx_prod)   # _on_producto: período, salida y fechas "después"
+            self.combo_resumen.setCurrentIndex(self.combo_resumen.findData(r.resumen_zona))
             self.chk_imagenes_serie.setChecked(r.imagenes_serie)
             self.combo_archivos.setCurrentIndex(max(0, self.combo_archivos.findData(r.archivos)))
             self._actualizar_archivos()

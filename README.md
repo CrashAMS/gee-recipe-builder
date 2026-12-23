@@ -56,8 +56,8 @@ copiar el script.
 - **Zona de estudio flexible** — cargás un shapefile (`.shp`/`.zip`) o un
   GeoJSON, la dibujás en el mapa o escribís un rectángulo. Los archivos
   proyectados o mal formados se detectan al cargar, con un mensaje claro.
-- **Tres productos** — una imagen compuesta, una **serie temporal** (promedio
-  sobre la zona por período, con gráfico y exportación a CSV) o una **tabla de
+- **Tres productos** — una imagen compuesta, una **serie temporal** (media
+  o mediana de la zona por período, con gráfico y exportación a CSV) o una **tabla de
   estadísticas por polígono** (CSV local o Drive).
 - **Comparación antes / después** — comparás dos períodos (por ejemplo, antes y
   después de un incendio) y obtenés cada índice en ambos más la diferencia

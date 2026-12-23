@@ -117,7 +117,7 @@ class _EESerie:
                 if not isinstance(datos, Dictionary):
                     return {"n": s.d["n"].v, "datos": {}}
                 return {"n": s.d["n"].v, "datos": {
-                    "medias": medias, "validos": {"NDVI": validos}, "total": {"constant": total}}}
+                    "valores": medias, "validos": {"NDVI": validos}, "total": {"constant": total}}}
 
         self.Reducer, self.Image, self.Algorithms, self.Dictionary = Reducer, Image, Algorithms, Dictionary
 

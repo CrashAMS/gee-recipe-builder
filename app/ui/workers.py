@@ -52,6 +52,7 @@ def solicitud_desde_receta(receta: Receta) -> "ejecutor.SolicitudEjecucion":
         fecha_fin_2=receta.fecha_fin_2,
         periodo=receta.periodo,
         imagenes_serie=receta.imagenes_serie,
+        resumen_zona=receta.resumen_zona,
         archivos=receta.archivos,
     )
 

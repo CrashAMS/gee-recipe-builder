@@ -119,12 +119,12 @@ class Salida:
 
 @dataclass(frozen=True)
 class Serie:
-    """Serie temporal: por período, composición + media sobre el AOI de cada índice.
+    """Serie temporal: por período, composición + `resumen` (media o mediana) sobre el AOI de cada índice.
     `periodos` es la salida literal de `app.dominio.periodos.periodos` (paridad con la app)."""
     tipo_paso: ClassVar[TipoPaso] = TipoPaso.SERIE
     periodos: tuple[tuple[str, str], ...]
     reductor: Composicion
-    indices: tuple[str, ...]        # == Indices.nombres; columnas `<indice>_mean`
+    indices: tuple[str, ...]        # == Indices.nombres; columnas `<indice>_<resumen>`
     escala_m: int                   # scale de reduceRegion
     # Imágenes de cada período (receta.imagenes_serie): una banda por índice x período, en `bandas`
     # (orden de `salida_imagenes.bandas_serie`). Vacío = la serie no baja imágenes.
@@ -133,6 +133,7 @@ class Serie:
     salida: DestinoSalida = DestinoSalida.DESCARGA
     archivos: str = "stack"
     descripcion: str = ""
+    resumen: str = "mean"            # receta.resumen_zona
 
 
 @dataclass(frozen=True)
@@ -203,9 +204,9 @@ def construir_plan(r: Receta, mapa: bool = True) -> PlanCompilacion:
             serie = Serie(tuple(lista), r.composicion, nombres, r.escala,
                           tuple(bandas_serie(nombres, lista, r.periodo)),
                           tuple(etiqueta_periodo(ini, r.periodo) for ini, _ in lista),
-                          r.salida, r.archivos, f"serie_imagenes_{nombre_bandas(nombres)}")
+                          r.salida, r.archivos, f"serie_imagenes_{nombre_bandas(nombres)}", r.resumen_zona)
         else:
-            serie = Serie(tuple(lista), r.composicion, nombres, r.escala)
+            serie = Serie(tuple(lista), r.composicion, nombres, r.escala, resumen=r.resumen_zona)
         pasos.append(serie)
     elif r.producto is Producto.TABLA_POLIGONOS:
         fc = tabla_poligonos.exigir_poligonos(r.features)

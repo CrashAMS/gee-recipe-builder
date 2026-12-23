@@ -14,6 +14,7 @@ GEE en vivo — el contrato lo fija el golden test, no la fidelidad runtime.
 from app.dominio.receta import Receta, Salida
 from app.dominio.catalogo.sensores import PERFILES
 from app.dominio.catalogo.indices import cargar_catalogo
+from app.dominio import resumen_zona as _rz
 from app.dominio.catalogo.propios import comentario_expresion, descomponer
 from app.dominio.compilador.base import geojson_js, prop_nubes_filtro, reductor
 from app.dominio.catalogo import elevacion as _elev
@@ -375,7 +376,7 @@ def _cola_salida(plan: PlanCompilacion) -> list[str]:
 def _serie(s: Serie, plan: PlanCompilacion) -> list[str]:
     """Serie temporal (F8): períodos literales del generador -> FeatureCollection con las
     columnas del CSV de la app, impresa y graficada (`ui.Chart.feature.byFeature`)."""
-    lineas = [f"// {_c.BLOQUES['serie']}", "var periodos = ["]
+    lineas = [f"// {_c.comentario_serie(s.resumen)}", "var periodos = ["]
     lineas += [f"  [{js_str(ini)}, {js_str(fin)}]," for ini, fin in s.periodos]
     lineas[-1] = lineas[-1].rstrip(",")
     bandas = "[" + ", ".join(js_str(i) for i in s.indices) + "]"
@@ -385,23 +386,23 @@ def _serie(s: Serie, plan: PlanCompilacion) -> list[str]:
         "  var sub = col.filterDate(p[0], p[1]);",
         "  var n = sub.size();",
         f"  var comp = sub.{reductor(s.reductor)}.select({bandas});",
-        f"  // {_c.COMENTARIO_COBERTURA}",
+        f"  // {_c.comentario_cobertura(s.resumen)}",
         "  var datos = ee.Dictionary(ee.Algorithms.If(n.gt(0), ee.Dictionary({",
-        f"    medias: comp.reduceRegion({{reducer: ee.Reducer.mean(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9, tileScale: 4}}),",
+        f"    valores: comp.reduceRegion({{reducer: {_rz.reducer_js(s.resumen)}, geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9, tileScale: 4}}),",
         f"    validos: comp.select({js_str(s.indices[0])}).reduceRegion("
         f"{{reducer: ee.Reducer.count(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9, tileScale: 4}}),",
         f"    total: ee.Image.constant(1).clip(aoi).reduceRegion("
         f"{{reducer: ee.Reducer.count(), geometry: aoi, scale: {s.escala_m}, maxPixels: 1e9, tileScale: 4}})",
         "  }), {}));",
-        "  var medias = ee.Dictionary(datos.get('medias', {}));",
+        "  var valores = ee.Dictionary(datos.get('valores', {}));",
         f"  var validos = ee.Number(ee.Dictionary(datos.get('validos', {{}})).get({js_str(s.indices[0])}, 0));",
         "  var total = ee.Number(ee.Dictionary(datos.get('total', {})).get('constant', 0));",
         "  var props = {periodo_inicio: p[0], periodo_fin: p[1]};",
     ]
     for i in s.indices:
-        lineas.append(f"  props[{js_str(i + '_mean')}] = ee.Algorithms.If("
-                      f"medias.contains({js_str(i)}), medias.get({js_str(i)}), null);")
-    columnas = "[" + ", ".join(js_str(i + "_mean") for i in s.indices) + "]"
+        lineas.append(f"  props[{js_str(f'{i}_{s.resumen}')}] = ee.Algorithms.If("
+                      f"valores.contains({js_str(i)}), valores.get({js_str(i)}), null);")
+    columnas = "[" + ", ".join(js_str(f"{i}_{s.resumen}") for i in s.indices) + "]"
     lineas += [
         "  props.n_escenas = n;   // escenas que tocan la zona, antes de la máscara de nubes",
         "  props.pct_zona_con_dato = ee.Algorithms.If(total.gt(0), "

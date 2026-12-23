@@ -52,6 +52,8 @@ def _validar_tipos(k: dict) -> None:
         raise RecetaJSONInvalida(f"'periodo' debe ser texto o null (se recibió {k['periodo']!r}).")
     if "archivos" in k and not isinstance(k["archivos"], str):
         raise RecetaJSONInvalida(f"'archivos' debe ser texto (se recibió {k['archivos']!r}).")
+    if "resumen_zona" in k and not isinstance(k["resumen_zona"], str):
+        raise RecetaJSONInvalida(f"'resumen_zona' debe ser texto (se recibió {k['resumen_zona']!r}).")
     if "imagenes_serie" in k and not isinstance(k["imagenes_serie"], bool):
         raise RecetaJSONInvalida("'imagenes_serie' debe ser true o false.")
     fc = k.get("features")
