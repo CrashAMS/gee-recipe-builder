@@ -3,15 +3,21 @@
 La serie se baja de a un período (todo junto revienta la memoria de GEE), pero el usuario pidió un
 stack. Todos los .tif salen del mismo pedido (misma zona, escala, CRS): misma grilla, mismos tiles,
 misma compresión. Entonces se copian los tiles comprimidos tal cual a un TIFF con
-PlanarConfiguration=2 (cada banda es un plano de tiles), sin descomprimir nada. Si algo no calza
-(grilla distinta, strips, píxeles intercalados, orden de bytes), `ApilarNoPosible` y quedan los sueltos.
+PlanarConfiguration=2 (cada banda es un plano de tiles). Con varias bandas GEE las manda intercaladas
+por píxel (PlanarConfiguration=1): ahí cada tile se descomprime, se separa por banda y se vuelve a
+comprimir, sin pérdida. Si algo no calza (grilla distinta, strips, orden de bytes, compresión que no
+es deflate), `ApilarNoPosible` y quedan los sueltos.
 """
 import math
 import struct
+import zlib
 from dataclasses import dataclass
 from xml.sax.saxutils import escape
 
+import numpy as np
+
 _TAM_TIPO = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 16: 8, 17: 8, 18: 8}
+_DEFLATE = (8, 32946)      # las dos etiquetas de zlib
 _FMT_ENTERO = {3: "H", 4: "I", 16: "Q"}
 
 ANCHO, ALTO, BITS, COMPRESION, SPP = 256, 257, 258, 259, 277
@@ -72,9 +78,36 @@ def _bandas_de(t: _Tif) -> int:
     spp = t.entero(SPP, 1)
     if STRIP_OFF in t.tags or TILE_OFF not in t.tags:
         raise ApilarNoPosible("el TIFF no está en tiles")
-    if spp > 1 and t.entero(PLANAR, 1) != 2:
-        raise ApilarNoPosible("el TIFF trae las bandas intercaladas por píxel")
     return spp
+
+
+def _planos(t: _Tif, por_banda: int) -> list[list[bytes]]:
+    """Tiles (comprimidos) de cada banda. Las bandas intercaladas por píxel se separan."""
+    spp = _bandas_de(t)
+    tiles = [t.datos[o:o + n] for o, n in zip(t.enteros(TILE_OFF), t.enteros(TILE_BYTES))]
+    intercalado = spp > 1 and t.entero(PLANAR, 1) == 1
+    if len(tiles) != por_banda * (1 if intercalado else spp):
+        raise ApilarNoPosible(f"cantidad de tiles inesperada ({len(tiles)})")
+    if not intercalado:
+        return [tiles[b * por_banda:(b + 1) * por_banda] for b in range(spp)]
+    compresion, bits = t.entero(COMPRESION, 1), t.entero(BITS)
+    if compresion not in _DEFLATE + (1,) or t.entero(PREDICTOR, 1) != 1 or bits % 8:
+        raise ApilarNoPosible("bandas intercaladas por píxel con una compresión que no se sabe separar "
+                              f"(compresión {compresion}, predictor {t.entero(PREDICTOR, 1)}, {bits} bits)")
+    largo = t.entero(TILE_W) * t.entero(TILE_H) * spp * bits // 8
+    planos = [[] for _ in range(spp)]
+    for tile in tiles:
+        try:
+            crudo = zlib.decompress(tile) if compresion in _DEFLATE else tile
+        except zlib.error as err:
+            raise ApilarNoPosible(f"tile dañado ({err})") from err
+        if len(crudo) != largo:
+            raise ApilarNoPosible(f"tile de {len(crudo)} bytes, se esperaban {largo}")
+        pixeles = np.frombuffer(crudo, np.uint8).reshape(-1, spp, bits // 8)
+        for b in range(spp):
+            banda = pixeles[:, b].tobytes()
+            planos[b].append(zlib.compress(banda) if compresion in _DEFLATE else banda)
+    return planos
 
 
 def _metadata_gdal(nombres) -> bytes:
@@ -108,11 +141,8 @@ def apilar_tifs(rutas: list[str], ruta_salida: str, nombres: list[str],
 
     por_banda = (math.ceil(base.entero(ANCHO) / base.entero(TILE_W))
                  * math.ceil(base.entero(ALTO) / base.entero(TILE_H)))
-    tiles = []   # bytes comprimidos de cada tile, banda por banda
-    for i, b in orden:
-        offs, largos = tifs[i].enteros(TILE_OFF), tifs[i].enteros(TILE_BYTES)
-        for k in range(b * por_banda, (b + 1) * por_banda):
-            tiles.append(tifs[i].datos[offs[k]:offs[k] + largos[k]])
+    planos = [_planos(t, por_banda) for t in tifs]
+    tiles = [tile for i, b in orden for tile in planos[i][b]]   # comprimidos, banda por banda
 
     nb = len(orden)
     tags = {t: v for t, v in base.tags.items() if t not in _REESCRITOS}

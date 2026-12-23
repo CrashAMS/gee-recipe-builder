@@ -24,6 +24,7 @@ from .errores import ColeccionVacia, DescargaExcedeLimite, ErrorEjecucionGEE
 # Serie: reduceRegion en tiles más chicos. La mediana de un año con la máscara de nubes de S2
 # (join + sombras proyectadas con reproject) revienta "User memory limit exceeded" con tileScale 1.
 TILE_SCALE_SERIE = 4
+ARCHIVO_MOTIVO = "no_se_pudo_unir.txt"
 
 _REDUCTORES = {
     "median": lambda c: c.median(),
@@ -245,7 +246,7 @@ def _descargar_serie_por_periodo(sol: SolicitudEjecucion, ruta_destino: str) -> 
     separados → `<base>_<INDICE>_<etiqueta>.tif` en la carpeta `<base>/` (devuelve la carpeta); stack →
     se bajan `<base>/<base>_<etiqueta>.tif` y se unen en `ruta_destino`, un solo .tif con las bandas en el
     orden de `bandas_serie` (NDVI_2017…, EVI_2017…), y se borran los parciales. Si no se pueden unir,
-    quedan los parciales en la carpeta (y se devuelve la carpeta)."""
+    quedan los parciales en la carpeta con el motivo en `ARCHIVO_MOTIVO` (y se devuelve la carpeta)."""
     carpeta = os.path.splitext(ruta_destino)[0]
     base = os.path.basename(carpeta)
     os.makedirs(carpeta, exist_ok=True)
@@ -267,7 +268,9 @@ def _descargar_serie_por_periodo(sol: SolicitudEjecucion, ruta_destino: str) -> 
     nombres = [f"{sol.indices[k]}_{etiquetas[p]}" for p, k in orden]
     try:
         apilar_tifs(parciales, ruta_destino, nombres, orden)
-    except ApilarNoPosible:
+    except ApilarNoPosible as e:
+        with open(os.path.join(carpeta, ARCHIVO_MOTIVO), "w", encoding="utf-8") as f:
+            f.write(f"No se pudieron unir las imágenes en un solo GeoTIFF: {e}\n")
         return carpeta
     for ruta in parciales:
         os.remove(ruta)
