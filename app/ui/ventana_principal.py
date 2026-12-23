@@ -943,7 +943,9 @@ class VentanaPrincipal(QMainWindow):
             self._dialogo_serie.deleteLater()
         nombre = (f"serie_{nombre_bandas(receta.indices)}_{receta.periodo}_"
                   f"{receta.fecha_inicio}_{receta.fecha_fin}.csv")
-        dlg = DialogoSerie(receta.indices, len(lista), sugerencia_csv=nombre, parent=self)
+        dlg = DialogoSerie(receta.indices, len(lista), sugerencia_csv=nombre, resumen=receta.resumen_zona,
+                           composicion=self.form.combo_comp.itemText(
+                               self.form.combo_comp.findData(receta.composicion.value)), parent=self)
         worker = WorkerSerieTemporal(receta)
         s = worker.senales
         s.progreso.connect(dlg.on_progreso)

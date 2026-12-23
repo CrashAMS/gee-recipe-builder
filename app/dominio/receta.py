@@ -7,6 +7,7 @@ from enum import Enum
 
 from app.dominio.catalogo import elevacion as _elev
 from app.dominio.errores import RangoFechasInvalido
+from app.dominio.resumen_zona import MEDIA, RESUMENES
 
 
 class Composicion(str, Enum):
@@ -96,6 +97,9 @@ class Receta:
     # Solo con serie temporal: además de la tabla de valores, una imagen por período (una banda por
     # índice x período). Necesita salida descarga o drive.
     imagenes_serie: bool = False
+    # Solo con serie temporal: cómo se resumen los píxeles de la zona en el valor de cada período
+    # ("mean" | "median"). Aparte de `composicion`, que combina las fechas de cada píxel.
+    resumen_zona: str = MEDIA
 
     def __post_init__(self):
         """Coacciona `composicion`/`salida`/`producto` a sus enums si llegan como str
@@ -164,6 +168,11 @@ class Receta:
                 f"'{self.producto.value}' debe ser None (recibí {self.periodo!r}).")
         if self.archivos not in ARCHIVOS:
             raise ValueError(f"archivos debe ser uno de {', '.join(ARCHIVOS)}; recibí {self.archivos!r}.")
+        if self.resumen_zona not in RESUMENES:
+            raise ValueError(f"resumen_zona debe ser uno de {', '.join(RESUMENES)}; recibí {self.resumen_zona!r}.")
+        if self.resumen_zona != MEDIA and self.producto is not Producto.SERIE_TEMPORAL:
+            raise ValueError("resumen_zona solo aplica a la serie temporal; "
+                             f"con producto '{self.producto.value}' debe ser '{MEDIA}'.")
         if not isinstance(self.imagenes_serie, bool):
             raise ValueError(f"imagenes_serie debe ser true o false; recibí {self.imagenes_serie!r}.")
         if self.imagenes_serie:

@@ -14,6 +14,7 @@ from app.dominio.compilador import mascara_extra as _mx
 from app.dominio.catalogo.indices import resta_antes_menos_despues
 from app.dominio.catalogo.sensores import PERFILES
 from app.dominio.periodos import periodos
+from app.dominio import resumen_zona as _rz
 from app.dominio.receta import bandas_comparacion
 from app.dominio.salida_imagenes import bandas_serie, etiqueta_periodo
 from .apilar_tif import ApilarNoPosible, apilar_tifs
@@ -59,6 +60,7 @@ class SolicitudEjecucion:
     # Serie temporal con imágenes: una banda por índice x período (`<INDICE>_<etiqueta>`).
     periodo: str | None = None
     imagenes_serie: bool = False
+    resumen_zona: str = _rz.MEDIA        # serie: "mean" | "median" de los píxeles de la zona
     archivos: str = "stack"              # "stack" (un .tif multibanda) | "separados" (un .tif por banda)
 
     @property
@@ -338,33 +340,39 @@ def tabla_poligonos(sol: SolicitudEjecucion, fc_geojson: dict) -> "ee.FeatureCol
     return tabla.select(columnas, None, False)
 
 
+def _reducer_zona(resumen: str) -> "ee.Reducer":
+    if resumen == _rz.MEDIANA:
+        return ee.Reducer.median(maxBuckets=_rz.MEDIANA_BUCKETS, minBucketWidth=_rz.MEDIANA_ANCHO_MIN)
+    return ee.Reducer.mean()
+
+
 def serie_periodo(col: "ee.ImageCollection", sol: SolicitudEjecucion, ini: str,
                   fin: str) -> tuple[int, dict[str, float | None], float | None]:
     """Un período de la serie temporal (F8) sobre la colección de `construir_coleccion`:
-    filtra `[ini, fin)`, compone con `sol.reduccion` y promedia cada índice sobre el AOI.
-    Devuelve `(n_escenas, medias, pct_zona_con_dato)`. `n_escenas` cuenta las escenas que tocan
+    filtra `[ini, fin)`, compone con `sol.reduccion` (fechas) y resume cada índice sobre el AOI con `sol.resumen_zona` (píxeles).
+    Devuelve `(n_escenas, valores, pct_zona_con_dato)`. `n_escenas` cuenta las escenas que tocan
     la zona ANTES de la máscara de nubes; `pct_zona_con_dato` (0-100) = píxeles válidos de la
     composición (reducer `count` del primer índice) / píxeles de la zona (`count` de una imagen
-    constante recortada al AOI), a la misma escala: con la máscara de nubes la media de un mes
-    nublado puede salir de un 5 % de la zona. `size`, medias y conteos se resuelven en UN solo
-    `getInfo`. Sin imágenes no reduce (`ee.Algorithms.If` server-side): medias y pct son None;
+    constante recortada al AOI), a la misma escala: con la máscara de nubes el valor de un mes
+    nublado puede salir de un 5 % de la zona. `size`, valores y conteos se resuelven en UN solo
+    `getInfo`. Sin imágenes no reduce (`ee.Algorithms.If` server-side): valores y pct son None;
     una clave ausente en `reduceRegion` (todo enmascarado) también es None."""
     _validar_reduccion(sol)
     sub = col.filterDate(ini, fin)
     n = sub.size()
     comp = _REDUCTORES[sol.reduccion](sub).select(list(sol.indices))
     kw = dict(geometry=sol.aoi, scale=sol.scale, maxPixels=1e9, tileScale=TILE_SCALE_SERIE)
-    medias = comp.reduceRegion(reducer=ee.Reducer.mean(), **kw)
+    valores = comp.reduceRegion(reducer=_reducer_zona(sol.resumen_zona), **kw)
     validos = comp.select(sol.indices[0]).reduceRegion(reducer=ee.Reducer.count(), **kw)
     total = ee.Image.constant(1).clip(sol.aoi).reduceRegion(reducer=ee.Reducer.count(), **kw)
-    datos = ee.Dictionary({"medias": medias, "validos": validos, "total": total})
+    datos = ee.Dictionary({"valores": valores, "validos": validos, "total": total})
     res = ee.Dictionary({"n": n, "datos": ee.Algorithms.If(n.gt(0), datos, ee.Dictionary({}))}
                         ).getInfo()
     n_escenas = int(res.get("n") or 0)
     datos = res.get("datos") or {}
-    valores = datos.get("medias") or {}
-    medias_py = {i: (valores.get(i) if n_escenas else None) for i in sol.indices}
-    return n_escenas, medias_py, _pct_zona_con_dato(
+    valores = datos.get("valores") or {}
+    valores_py = {i: (valores.get(i) if n_escenas else None) for i in sol.indices}
+    return n_escenas, valores_py, _pct_zona_con_dato(
         n_escenas, (datos.get("validos") or {}).get(sol.indices[0]),
         next(iter((datos.get("total") or {}).values()), None))
 

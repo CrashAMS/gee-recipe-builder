@@ -1,10 +1,10 @@
 """DialogoSerie — vista de la serie temporal (F8), no modal y propiedad de la ventana.
 
 Muestra el progreso por período, permite cancelar entre períodos y grafica la media
-de cada índice (una `QLineSeries` por tramo continuo de cada índice; X = período, etiquetado con
+o la mediana de la zona de cada índice (una `QLineSeries` por tramo continuo de cada índice; X = período, etiquetado con
 `periodo_inicio`; los períodos sin dato CORTAN la línea, no se unen con una recta). Los puntos con
 menos del `UMBRAL_COBERTURA_PCT` % de la zona con dato se dibujan huecos y una nota lo explica: su
-media sale de una parte chica de la zona. El eje Y lleva el nombre del índice. Sin QtCharts (p. ej. un `.exe`
+valor sale de una parte chica de la zona. El eje Y lleva el nombre del índice. Sin QtCharts (p. ej. un `.exe`
 empaquetado sin el módulo) cae a una `QTableWidget` con las mismas columnas del CSV.
 "Exportar CSV" se habilita al terminar, cancelar o fallar, con las filas recibidas.
 """
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from app.dominio.resumen_zona import ETIQUETAS, MEDIA
 from app.dominio.serie_csv import FilaSerie, encabezado_serie, escribir_csv, filas_a_csv
 from app.ui import tema
 
@@ -31,7 +32,7 @@ except ImportError:  # pragma: no cover — depende del entorno
 # ASIGNACIÓN DEL PROYECTO: por debajo de este % de la zona con dato, el punto se dibuja hueco.
 UMBRAL_COBERTURA_PCT = 50.0
 NOTA_COBERTURA_BAJA = (f"Los puntos huecos tienen menos del {UMBRAL_COBERTURA_PCT:g} % de la zona con dato "
-                       "(nubes, sombras): su media sale de una parte chica de la zona y no es comparable "
+                       "(nubes, sombras): su valor sale de una parte chica de la zona y no es comparable "
                        "con los períodos despejados.")
 
 
@@ -44,12 +45,14 @@ class DialogoSerie(QDialog):
     cancelacion_pedida = Signal()   # la ventana la conecta a WorkerSerieTemporal.solicitar_cancelacion
 
     def __init__(self, indices: list[str], total: int, sugerencia_csv: str = "serie.csv",
-                 parent: QWidget | None = None) -> None:
+                 resumen: str = MEDIA, composicion: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Serie temporal")
         self.resize(760, 520)
         self.indices = list(indices)
         self.total = total
+        self.resumen = resumen            # cómo se resumen los PÍXELES de la zona
+        self.composicion = composicion    # cómo se combinaron las FECHAS (etiqueta, para el título)
         self.filas: list[FilaSerie] = []
         self._sugerencia_csv = sugerencia_csv
         self._en_curso = True
@@ -72,8 +75,8 @@ class DialogoSerie(QDialog):
             self._armar_grafico()
             vista = self.vista_grafico
         else:
-            self.tabla = QTableWidget(0, len(encabezado_serie(self.indices)))
-            self.tabla.setHorizontalHeaderLabels(encabezado_serie(self.indices))
+            self.tabla = QTableWidget(0, len(encabezado_serie(self.indices, self.resumen)))
+            self.tabla.setHorizontalHeaderLabels(encabezado_serie(self.indices, self.resumen))
             self.tabla.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
             vista = self.tabla
             self.lbl_estado.setText(self.lbl_estado.text()
@@ -125,12 +128,14 @@ class DialogoSerie(QDialog):
 
     def _armar_grafico(self) -> None:
         self.chart = QChart()
-        self.chart.setTitle("Media sobre la zona por período")
+        etiqueta = ETIQUETAS[self.resumen]
+        self.chart.setTitle(f"{etiqueta} de la zona por período"
+                            + (f" (composición: {self.composicion.lower()})" if self.composicion else ""))
         self.eje_x = QBarCategoryAxis()       # categorías = periodo_inicio (robusto en offscreen)
         self.eje_x.setTitleText("Inicio del período")
         self.eje_x.setLabelsAngle(-90)        # fechas completas: horizontales (o a 45°) se truncan a "2023-…"
         self.eje_y = QValueAxis()
-        self.eje_y.setTitleText("Media de " + ", ".join(self.indices))
+        self.eje_y.setTitleText(f"{etiqueta} de " + ", ".join(self.indices))
         self.chart.addAxis(self.eje_x, Qt.AlignmentFlag.AlignBottom)
         self.chart.addAxis(self.eje_y, Qt.AlignmentFlag.AlignLeft)
         self._abierto: dict[str, object | None] = {}
@@ -239,7 +244,7 @@ class DialogoSerie(QDialog):
             if not ruta:
                 return None
         try:
-            escribir_csv(ruta, filas_a_csv(self.filas, self.indices))
+            escribir_csv(ruta, filas_a_csv(self.filas, self.indices, self.resumen))
         except OSError as e:
             QMessageBox.critical(self, "No se pudo escribir el CSV", str(e))
             return None

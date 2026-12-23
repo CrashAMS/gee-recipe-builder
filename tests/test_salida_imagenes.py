@@ -323,6 +323,11 @@ def test_receta_del_formulario_lleva_los_campos(ventana):
     f.chk_imagenes_serie.setChecked(True)
     r = f.receta_actual()
     assert r.imagenes_serie and r.archivos == "separados" and r.producto is Producto.SERIE_TEMPORAL
+    f.combo_resumen.setCurrentIndex(f.combo_resumen.findData("median"))
+    assert f.receta_actual().resumen_zona == "median"
+    _producto(f, Producto.IMAGEN)
+    assert f.receta_actual().resumen_zona == "mean"          # la mediana de la serie no se arrastra
+    _producto(f, Producto.SERIE_TEMPORAL)
     _salida(f, "preview")
     assert f.receta_actual() is None and "Descarga o Drive" in f.ultimo_error()
 

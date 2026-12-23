@@ -6,6 +6,7 @@ from app.dominio.catalogo.sensores import descripcion_mascara
 from app.dominio.catalogo.indices import POLARIDAD_INVERTIDA, cargar_catalogo
 from app.dominio.compilador.plan import PlanCompilacion, TipoPaso
 from app.dominio.receta import Composicion
+from app.dominio.resumen_zona import ETIQUETAS as ETIQUETAS_RESUMEN
 from app.dominio.receta import Salida as DestinoSalida
 
 _COMPOSICION = {Composicion.MEDIANA: "mediana", Composicion.MEDIA: "media", Composicion.MAXIMO: "máximo",
@@ -162,9 +163,14 @@ def usa_eemont(plan: PlanCompilacion) -> bool:
     return plan.paso(TipoPaso.TERRENO) is None
 
 
-COMENTARIO_COBERTURA = (
-    "pct_zona_con_dato = píxeles con dato tras la máscara / píxeles de la zona. Con poco porcentaje la media "
-    "sale de una parte chica de la zona: no la compares con los períodos despejados.")
+def comentario_cobertura(resumen: str) -> str:
+    return ("pct_zona_con_dato = píxeles con dato tras la máscara / píxeles de la zona. Con poco porcentaje la "
+            f"{ETIQUETAS_RESUMEN[resumen].lower()} sale de una parte chica de la zona: no la compares con los "
+            "períodos despejados.")
+
+
+def comentario_serie(resumen: str) -> str:
+    return BLOQUES["serie"].format(resumen=ETIQUETAS_RESUMEN[resumen].lower())
 
 # Comentarios por bloque (sin prefijo). Clave = bloque.
 BLOQUES = {
@@ -178,7 +184,7 @@ BLOQUES = {
     "composicion": "Compone todas las imágenes del período en una sola. Para otro criterio, cambiá median() por mean(), max(), min() o sort('system:time_start').mosaic().",
     "periodo": "Arma la imagen de un período (fechas, nubes, máscara, escala, índices y composición). Se usa dos veces: antes y después.",
     "diferencia": "Compara los dos períodos: por cada índice, la imagen de antes, la de después y su diferencia.",
-    "serie": "Serie temporal: un valor medio por período dentro de la zona, las escenas que la tocan (n_escenas, antes de la máscara de nubes) y el % de la zona con dato (pct_zona_con_dato). Para otros períodos, editá la lista.",
+    "serie": "Serie temporal: por período, la {resumen} de los píxeles de la zona, las escenas que la tocan (n_escenas, antes de la máscara de nubes) y el % de la zona con dato (pct_zona_con_dato). Para otros períodos, editá la lista.",
     "tabla": "Estadísticas (media, mínimo, máximo, desvío y cantidad de píxeles) por cada polígono.",
     "terreno": "Pendiente, orientación y sombreado se derivan de la elevación.",
 }
